@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from 'react'
+import { ErrorState, LoadingState } from '../components/Feedback'
+import { api, errorMessage } from '../lib/api'
+import { navigate } from '../lib/navigation'
+import type { Contact } from '../types'
+
+export function ContactPage({ companyId, contactId, onTitleChange }: { companyId: string; contactId: string; onTitleChange?: (title: string) => void }) {
+  const [contact, setContact] = useState<Contact | null>(null)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setError('')
+    try { setContact(await api.contact(companyId, contactId)) } catch (caught) { setError(errorMessage(caught)) }
+  }, [companyId, contactId])
+  useEffect(() => {
+    let active = true
+    api.contact(companyId, contactId)
+      .then((result) => { if (active) { setContact(result); setError(''); onTitleChange?.(result.name) } })
+      .catch((caught) => { if (active) setError(errorMessage(caught)) })
+    return () => { active = false }
+  }, [companyId, contactId, onTitleChange])
+
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />
+  if (!contact) return <LoadingState label="Đang tải người liên hệ…" />
+
+  return (
+    <div className="contact-page">
+      <button className="back-link" type="button" onClick={() => navigate(`/companies/${companyId}`)}>← Hồ sơ công ty</button>
+      <div className="contact-hero"><div className="avatar large">{initials(contact.name)}</div><div><h1>{contact.name}</h1><p>{contact.title || 'Chưa có chức danh'}</p></div></div>
+      <section className="card detail-section">
+        <div className="field-grid two-columns">
+          <ContactField label="LinkedIn" value={contact.linkedinUrl ? <a href={contact.linkedinUrl} target="_blank" rel="noreferrer">Xem hồ sơ</a> : null} />
+          <ContactField label="Email (dự đoán)" value={contact.predictedEmail} />
+          <ContactField label="Vai trò ra quyết định" value={contact.decisionMakingRole} />
+          <ContactField label="Nguồn" value={null} />
+        </div>
+        {contact.predictedEmail && <p className="data-note">Email này là dữ liệu dự đoán; cần xác minh trước khi sử dụng.</p>}
+      </section>
+      <section className="card detail-section contact-approach">
+        <h2>Gợi ý tiếp cận</h2>
+        <p className="empty-inline">Chưa có</p>
+      </section>
+    </div>
+  )
+}
+
+function ContactField({ label, value }: { label: string; value: React.ReactNode }) {
+  return <div className="field-item"><div className="field-label">{label}</div><div className={value ? 'field-value' : 'field-value missing'}>{value || 'Chưa có'}</div></div>
+}
+
+function initials(value: string): string { return value.split(/\s+/).filter(Boolean).slice(-2).map((part) => part[0]?.toUpperCase()).join('') }

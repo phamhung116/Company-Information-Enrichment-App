@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hilab.example/schemas/opportunity-analysis.schema.json",
+  "title": "Opportunity Analysis",
+  "description": "Validated structured output produced from an immutable prompt and successful enrichment source data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "fitScore",
+    "opportunityTypes",
+    "budgetSignal",
+    "callBrief"
+  ],
+  "properties": {
+    "fitScore": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "opportunityTypes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "STAFF_AUG",
+          "AI_PLATFORM",
+          "PROJECT_BASED",
+          "SOLUTION_PARTNER"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "budgetSignal": {
+      "type": "string",
+      "enum": ["LOW", "MEDIUM", "HIGH"]
+    },
+    "companyStage": {
+      "type": ["string", "null"],
+      "maxLength": 200
+    },
+    "techStack": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "uniqueItems": true,
+      "maxItems": 100,
+      "default": []
+    },
+    "bantTimeline": {
+      "type": ["string", "null"],
+      "maxLength": 500
+    },
+    "budgetEvidence": {
+      "type": ["string", "null"],
+      "maxLength": 2000
+    },
+    "fitNote": {
+      "type": ["string", "null"],
+      "maxLength": 2000
+    },
+    "callBrief": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5000
+    },
+    "background": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "overview": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "businessModel": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "marketGrowth": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "techTeam": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "techLandscape": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "painPoints": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        },
+        "roadmap": {
+          "type": ["string", "null"],
+          "maxLength": 5000
+        }
+      }
+    }
+  }
+}

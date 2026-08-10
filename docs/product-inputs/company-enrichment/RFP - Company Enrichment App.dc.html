@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="./doc-page.js"></script>
+<style>
+doc-page:not(:defined){visibility:hidden}
+body { margin:0; font-family: system-ui, -apple-system, 'Inter', sans-serif; color:#1d1d1f; }
+a { color:#0066cc; text-decoration:none; } a:hover { text-decoration:underline; }
+</style>
+</helmet>
+<doc-page margin="0.9in">
+  <div slot="footer" style="font-size:10px; color:#7a7a7a; text-align:center; padding:6px 0;">HiLab — Đề bài thực tập dev · Company Enrichment App</div>
+
+  <div style="border-bottom:2px solid #1d1d1f; padding-bottom:20px; margin-bottom:28px;">
+    <div style="font-size:12px; font-weight:600; letter-spacing:1px; color:#0066cc; text-transform:uppercase;">Request for Prototype · HiLab</div>
+    <h1 style="font-size:32px; font-weight:700; letter-spacing:-0.4px; margin:8px 0 6px; line-height:1.15;">Company Enrichment &amp; Opportunity App</h1>
+    <div style="font-size:14px; color:#555;">Đề bài cho nhóm 2 developer · Thời gian: 1 tuần · Kèm prototype tham khảo "HiLab Prospector"</div>
+  </div>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:0 0 10px;">1. Bối cảnh &amp; mục tiêu</h2>
+  <p style="font-size:14px; line-height:1.6; margin:0 0 12px;">HiLab cần một công cụ nội bộ giúp đội kinh doanh quản lý danh sách công ty tiềm năng. Người dùng nhập thông tin ban đầu của một công ty (tên, website, LinkedIn) hoặc import hàng loạt từ file CSV. Hệ thống dựa vào các thông tin đó để <b>crawl các nguồn công khai</b> (website công ty, LinkedIn, trang tuyển dụng, tin tức) nhằm <b>làm giàu dữ liệu</b> theo bộ field chuẩn, sau đó dùng <b>AI phân tích và đưa ra cơ hội hợp tác</b> với công ty đó.</p>
+  <p style="font-size:14px; line-height:1.6; margin:0 0 12px;">Prototype giao diện đính kèm (HiLab Prospector) thể hiện đầy đủ luồng và các màn hình — dùng làm đặc tả chức năng. Trọng tâm của nhóm dev là <b>backend dạng services</b> phục vụ đủ các luồng đó qua API; phần giao diện đã có sẵn.</p>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">2. Phạm vi chức năng (bắt buộc)</h2>
+  <table style="width:100%; border-collapse:collapse; font-size:13px; line-height:1.5;">
+    <thead>
+      <tr style="border-bottom:2px solid #1d1d1f; text-align:left;">
+        <th style="padding:8px 10px 8px 0; width:26%;">Chức năng</th>
+        <th style="padding:8px 0;">Yêu cầu</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Đăng ký / Đăng nhập</td>
+        <td style="padding:10px 0;">Email + mật khẩu, session cơ bản (JWT hoặc session cookie). Không cần OAuth.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Danh sách công ty</td>
+        <td style="padding:10px 0;">Bảng công ty với trạng thái enrich (Chưa enrich / Đang enrich / Đã enrich), fit score, ngành, nhân sự.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Thêm công ty thủ công</td>
+        <td style="padding:10px 0;">Form nhập tối thiểu: tên (bắt buộc), website, LinkedIn. Sau khi thêm, tự động chạy enrichment.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Import CSV</td>
+        <td style="padding:10px 0;">Upload file CSV (cột tối thiểu: name, website, linkedin — theo file mẫu đính kèm). Validate, báo lỗi dòng hỏng, chống trùng lặp.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Enrichment pipeline</td>
+        <td style="padding:10px 0;">Từ website/LinkedIn có sẵn, crawl để điền các field còn thiếu (xem mục 3). Chạy nền (async job/queue), có trạng thái từng bước và từng nguồn cào (Chờ → Đang cào → Đã cào / Lỗi). Không chặn UI.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Chi tiết công ty</td>
+        <td style="padding:10px 0;">Hiển thị <b>toàn bộ field</b> theo schema — field chưa có dữ liệu vẫn hiển thị với trạng thái "chưa có, sẽ được enrich". Kèm danh sách nguồn cào + trạng thái, tín hiệu gần đây, người liên hệ.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Chi tiết người liên hệ</td>
+        <td style="padding:10px 0;">Bấm vào người liên hệ xem được: chức danh, LinkedIn, email dự đoán, vai trò ra quyết định.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Phân tích cơ hội (AI)</td>
+        <td style="padding:10px 0;">Sau khi enrich xong, gọi LLM với prompt cấu hình được để sinh: fit score (0-100), loại cơ hội (STAFF_AUG / AI_PLATFORM / PROJECT_BASED / SOLUTION_PARTNER), tín hiệu ngân sách (HIGH/MEDIUM/LOW), call brief.</td>
+      </tr>
+      <tr style="border-bottom:1px solid #e0e0e0; vertical-align:top;">
+        <td style="padding:10px 10px 10px 0; font-weight:600;">Cài đặt</td>
+        <td style="padding:10px 0;">Trang chỉnh sửa prompt phân tích cơ hội, lưu lại và áp dụng cho các lần enrich sau. Có nút khôi phục mặc định.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">3. Schema dữ liệu công ty</h2>
+  <p style="font-size:14px; line-height:1.6; margin:0 0 10px;">Theo file CSV mẫu đính kèm (<i>enriched-singapore-companies…full.csv</i>). Nhóm field chính:</p>
+  <ul style="font-size:13px; line-height:1.7; margin:0 0 12px; padding-left:20px;">
+    <li><b>Định danh &amp; liên hệ:</b> name, website, linkedin, facebook, twitter, companyPhone, street, city, state, country, postcode</li>
+    <li><b>Quy mô &amp; phân loại:</b> industry, employeeCount, foundedYear, sicCodes, naicsCodes, keywords, technologies, parentCompanyName, retailLocations</li>
+    <li><b>Tài chính:</b> annualRevenueUsd, totalFunding, latestFundingRound, latestFundingAmount, lastRaisedAt</li>
+    <li><b>Đánh giá AI:</b> fitScore, companyStage, budgetSignal, potentialFit, techStack, bantTimeline, budgetEvidence, fitNote</li>
+    <li><b>Bối cảnh AI tổng hợp:</b> bgSummary, bgOverview, bgBusinessModel, bgMarketGrowth, bgTechTeam, bgTechLandscape, bgPainPoints, bgRoadmap, bgCallBrief</li>
+    <li><b>Quan hệ:</b> people (tên, chức danh, LinkedIn), signals (loại, ngày, nội dung), sourceUrls (nguồn đã cào)</li>
+    <li><b>Vận hành:</b> enrichmentStatus (PENDING / ENRICHING / DONE / FAILED), enrichedAt, manuallyEdited</li>
+  </ul>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">4. Yêu cầu kỹ thuật</h2>
+  <ul style="font-size:13px; line-height:1.7; margin:0 0 12px; padding-left:20px;">
+    <li>Stack tự chọn (gợi ý: Next.js/React + Node.js hoặc Python FastAPI; PostgreSQL hoặc SQLite; queue đơn giản bằng worker/cron).</li>
+    <li><b>Crawl website công ty thật là yêu cầu chính:</b> từ URL website, cào trang chủ, trang about, trang careers/tuyển dụng để trích mô tả, ngành, từ khoá, công nghệ, tin tuyển dụng. Dùng fetch + parser HTML (Cheerio/BeautifulSoup) hoặc headless browser khi trang render bằng JS.</li>
+    <li><b>Crawl LinkedIn thật là yêu cầu chính:</b> lấy được thông tin công ty (nhân sự, ngành, mô tả), danh sách người liên hệ và bài đăng gần đây. Tự chọn giải pháp: headless browser (Playwright/Puppeteer) + cookie đăng nhập, hoặc API bên thứ ba (Proxycurl, Apify…). Phải có rate limit, retry và xử lý khi bị chặn. Kiến trúc tách adapter theo nguồn.</li>
+    <li>LLM: dùng bất kỳ API nào (OpenAI/Claude/Gemini, key tự cấp hoặc mock). Prompt đọc từ Cài đặt, kết quả trả về JSON có validate.</li>
+    <li>Enrichment là job bất đồng bộ, UI poll hoặc dùng WebSocket/SSE để cập nhật trạng thái từng bước.</li>
+    <li>Xử lý lỗi: nguồn cào fail thì đánh dấu FAILED cho nguồn đó, các field khác vẫn lưu; có thể enrich lại.</li>
+    <li>Code có README (cách chạy, biến môi trường), commit lịch sử rõ ràng trên Git.</li>
+  </ul>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">5. Ngoài phạm vi (không làm)</h2>
+  <ul style="font-size:13px; line-height:1.7; margin:0 0 12px; padding-left:20px;">
+    <li>Phân quyền nhiều vai trò, quản lý team, billing.</li>
+    <li>Proxy xoay vòng quy mô lớn / farm tài khoản LinkedIn — chỉ cần chạy ổn định với 1 tài khoản/API key.</li>
+    <li>Mobile app; chỉ cần web responsive cơ bản.</li>
+    <li>Chỉnh sửa từng field thủ công (nice-to-have, không bắt buộc).</li>
+  </ul>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">6. Kế hoạch tuần (Thứ 2 → Thứ 6)</h2>
+  <table style="width:100%; border-collapse:collapse; font-size:13px; line-height:1.5;">
+    <thead>
+      <tr style="border-bottom:2px solid #1d1d1f; text-align:left;">
+        <th style="padding:8px 10px 8px 0; width:20%;">Ngày</th>
+        <th style="padding:8px 0;">Công việc</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr style="border-bottom:1px solid #e0e0e0;"><td style="padding:8px 10px 8px 0; font-weight:600;">Thứ 2</td><td style="padding:8px 0;">Setup dự án + Docker, DB schema, auth, CRUD công ty, import CSV.</td></tr>
+      <tr style="border-bottom:1px solid #e0e0e0;"><td style="padding:8px 10px 8px 0; font-weight:600;">Thứ 3</td><td style="padding:8px 0;">Enrichment pipeline: job nền, kiến trúc adapter, cào website/careers thật, trạng thái theo bước.</td></tr>
+      <tr style="border-bottom:1px solid #e0e0e0;"><td style="padding:8px 10px 8px 0; font-weight:600;">Thứ 4</td><td style="padding:8px 0;">Crawl LinkedIn thật: thông tin công ty, người liên hệ, bài đăng; rate limit + retry.</td></tr>
+      <tr style="border-bottom:1px solid #e0e0e0;"><td style="padding:8px 10px 8px 0; font-weight:600;">Thứ 5</td><td style="padding:8px 0;">Tích hợp LLM sinh cơ hội, API cài đặt prompt, xử lý lỗi, hoàn thiện docker-compose + README.</td></tr>
+      <tr style="border-bottom:1px solid #e0e0e0;"><td style="padding:8px 10px 8px 0; font-weight:600;">Thứ 6</td><td style="padding:8px 0;">Review &amp; demo với người ra đề.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">7. Bàn giao</h2>
+  <ul style="font-size:13px; line-height:1.7; margin:0 0 12px; padding-left:20px;">
+    <li><b>Source code backend dạng services</b> (Git repo): API service, crawler/enrichment worker, DB — tách service rõ ràng.</li>
+    <li><b>Docker hoá toàn bộ:</b> mỗi service có Dockerfile, chạy được bằng một lệnh <code style="background:#f5f5f7; padding:1px 5px; border-radius:4px;">docker compose up</code>. Biến môi trường qua file .env mẫu.</li>
+    <li>README: kiến trúc services, cách chạy, cách cấu hình tài khoản LinkedIn/API key LLM.</li>
+    <li>Tài liệu API (Swagger/OpenAPI hoặc Postman collection) để ghép với giao diện đã có.</li>
+    <li><i>Không cần bàn giao UI</i> — giao diện đã có prototype, trọng tâm là backend hoạt động end-to-end qua API.</li>
+  </ul>
+
+  <h2 style="font-size:19px; font-weight:600; letter-spacing:-0.2px; margin:24px 0 10px;">8. Tài liệu đính kèm</h2>
+  <ul style="font-size:13px; line-height:1.7; margin:0 0 12px; padding-left:20px;">
+    <li>Prototype giao diện: <b>HiLab Prospector</b> (file HTML tương tác, đủ các màn hình).</li>
+    <li>File CSV mẫu dữ liệu đã enrich: <i>enriched-singapore-companies…full.csv</i> (schema chuẩn + dữ liệu tham khảo).</li>
+  </ul>
+  <div style="background:#f5f5f7; border-radius:12px; padding:16px 20px; margin:20px 0 0; break-inside:avoid;">
+    <div style="font-size:13px; font-weight:700; margin-bottom:4px;">Lưu ý quan trọng</div>
+    <div style="font-size:13px; line-height:1.6; color:#333;"><b>Làm tốt từng phần, không cần cố gắng làm hết.</b> Một pipeline crawl chạy ổn định với 2 nguồn được đánh giá cao hơn 5 nguồn chắp vá. Phần nào không kịp, ghi rõ trong README hướng tiếp cận dự kiến. Mọi thắc mắc về phạm vi liên hệ người ra đề trước khi bắt đầu.</div>
+  </div>
+</doc-page>
+</x-dc>
+</body>
+</html>

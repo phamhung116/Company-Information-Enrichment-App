@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+body { margin:0; background:#f5f5f7; font-family: system-ui, -apple-system, 'Inter', sans-serif; color:#1d1d1f; }
+a { color:#0066cc; text-decoration:none; } a:hover { text-decoration:underline; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+input, textarea, button { font-family: inherit; }
+</style>
+</helmet>
+<div style="min-height:100vh; display:flex; flex-direction:column;">
+
+  <sc-if value="{{ isLogin }}" hint-placeholder-val="{{ false }}">
+    <div style="flex:1; display:flex; align-items:center; justify-content:center; padding:60px 20px;">
+      <div style="width:400px; max-width:100%;">
+        <div style="text-align:center; margin-bottom:28px;">
+          <div style="font-size:28px; font-weight:600; letter-spacing:-0.3px;">HiLab Prospector</div>
+          <div style="font-size:14px; color:#7a7a7a; margin-top:6px;">Làm giàu dữ liệu công ty &amp; tìm cơ hội hợp tác</div>
+        </div>
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px;">
+          <div style="display:flex; gap:0; background:#f5f5f7; border-radius:980px; padding:3px; margin-bottom:22px;">
+            <button onClick="{{ setModeLogin }}" style="flex:1; border:none; border-radius:980px; padding:7px 0; font-size:13px; cursor:pointer; background:{{ loginTabBg }}; color:{{ loginTabColor }}; font-weight:600;">Đăng nhập</button>
+            <button onClick="{{ setModeRegister }}" style="flex:1; border:none; border-radius:980px; padding:7px 0; font-size:13px; cursor:pointer; background:{{ regTabBg }}; color:{{ regTabColor }}; font-weight:600;">Đăng ký</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:14px;">
+            <sc-if value="{{ isRegister }}" hint-placeholder-val="{{ false }}">
+              <label style="display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600;">Họ tên
+                <input placeholder="Nguyễn Văn A" style="border:1px solid #e0e0e0; border-radius:10px; padding:10px 12px; font-size:15px; outline-color:#0071e3;">
+              </label>
+            </sc-if>
+            <label style="display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600;">Email
+              <input placeholder="ban@hilab.asia" style="border:1px solid #e0e0e0; border-radius:10px; padding:10px 12px; font-size:15px; outline-color:#0071e3;">
+            </label>
+            <label style="display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600;">Mật khẩu
+              <input type="password" placeholder="••••••••" style="border:1px solid #e0e0e0; border-radius:10px; padding:10px 12px; font-size:15px; outline-color:#0071e3;">
+            </label>
+            <button onClick="{{ doAuth }}" style="background:#0066cc; color:#fff; border:none; border-radius:980px; padding:11px 0; font-size:15px; cursor:pointer; margin-top:6px;" style-hover="background:#0071e3;">{{ authCta }}</button>
+            <div style="font-size:12px; color:#7a7a7a; text-align:center;">Bản demo — nhập bất kỳ thông tin nào để vào</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ isAuth }}" hint-placeholder-val="{{ true }}">
+  <nav style="background:#000; color:#fff; height:44px; display:flex; align-items:center; justify-content:center;">
+    <div style="width:1080px; max-width:94%; display:flex; align-items:center; gap:28px;">
+      <div style="font-size:15px; font-weight:600; letter-spacing:-0.2px;">HiLab Prospector</div>
+      <div style="flex:1"></div>
+      <div onClick="{{ goList }}" style="font-size:12px; cursor:pointer; opacity:0.85;" style-hover="opacity:1;">Công ty</div>
+      <div onClick="{{ goSettings }}" style="font-size:12px; cursor:pointer; opacity:0.85;" style-hover="opacity:1;">Cài đặt</div>
+      <div onClick="{{ doLogout }}" style="font-size:12px; cursor:pointer; opacity:0.85;" style-hover="opacity:1;">Đăng xuất</div>
+    </div>
+  </nav>
+  <div style="background:rgba(255,255,255,0.85); border-bottom:1px solid #e0e0e0; height:40px; display:flex; align-items:center; justify-content:center;">
+    <div style="width:1080px; max-width:94%; display:flex; align-items:baseline; gap:12px;">
+      <span style="font-size:14px; font-weight:600; letter-spacing:-0.22px;">{{ pageTitle }}</span>
+      <span style="font-size:11px; color:#7a7a7a;">Prototype minh hoạ đề bài · dữ liệu mô phỏng</span>
+    </div>
+  </div>
+
+  <main style="width:1080px; max-width:94%; margin:0 auto; padding:36px 0 80px; flex:1;">
+
+    <sc-if value="{{ isList }}" hint-placeholder-val="{{ true }}">
+      <div style="display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:22px;">
+        <div>
+          <h1 style="font-size:34px; font-weight:600; letter-spacing:-0.374px; margin:0 0 4px; line-height:1.1;">Công ty</h1>
+          <div style="font-size:14px; color:#7a7a7a;">{{ companyCountLabel }}</div>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button onClick="{{ goImport }}" style="background:#fafafc; color:#0066cc; border:1px solid #e0e0e0; border-radius:980px; padding:8px 18px; font-size:14px; cursor:pointer;" style-hover="border-color:#0066cc;">Import CSV</button>
+          <button onClick="{{ goAdd }}" style="background:#0066cc; color:#fff; border:none; border-radius:980px; padding:8px 18px; font-size:14px; cursor:pointer;" style-hover="background:#0071e3;">+ Thêm công ty</button>
+        </div>
+      </div>
+      <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:12px; padding:12px 16px; font-size:14px; margin-bottom:16px; animation:fadeUp 0.3s ease;">{{ toast }}</div>
+      </sc-if>
+      <div style="background:#fff; border-radius:18px; border:1px solid #e0e0e0; overflow:hidden;">
+        <div style="display:grid; grid-template-columns: 2.2fr 1.6fr 0.9fr 1fr 0.9fr; gap:12px; padding:12px 20px; border-bottom:1px solid #f0f0f0; font-size:11px; font-weight:600; color:#7a7a7a; text-transform:uppercase; letter-spacing:0.4px;">
+        <div>Công ty</div><div>Ngành</div><div>Nhân sự</div><div>Trạng thái</div><div style="text-align:right;">Fit score</div>
+        </div>
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="4">
+          <div onClick="{{ r.open }}" style="display:grid; grid-template-columns: 2.2fr 1.6fr 0.9fr 1fr 0.9fr; gap:12px; padding:16px 20px; border-bottom:1px solid #f0f0f0; cursor:pointer; align-items:center; background:#fff;" style-hover="background:#fafafc;">
+            <div>
+              <div style="font-size:15px; font-weight:600; letter-spacing:-0.2px;">{{ r.name }}</div>
+              <div style="font-size:12px; color:#7a7a7a; margin-top:2px;">{{ r.website }}</div>
+            </div>
+            <div style="font-size:13px; color:#333;">{{ r.industry }}</div>
+            <div style="font-size:13px; color:#333;">{{ r.employees }}</div>
+            <div><span style="font-size:12px; padding:4px 10px; border-radius:980px; background:{{ r.stBg }}; color:{{ r.stColor }};">{{ r.stLabel }}</span></div>
+            <div style="text-align:right; font-size:15px; font-weight:600; color:{{ r.fitColor }};">{{ r.fit }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isAdd }}" hint-placeholder-val="{{ false }}">
+      <div style="max-width:520px; margin:0 auto;">
+        <h1 style="font-size:34px; font-weight:600; letter-spacing:-0.374px; margin:0 0 6px;">Thêm công ty</h1>
+        <p style="font-size:14px; color:#7a7a7a; margin:0 0 28px; line-height:1.47;">Chỉ cần vài thông tin ban đầu. Hệ thống sẽ tự crawl website, LinkedIn, trang tuyển dụng và các nguồn công khai để làm giàu dữ liệu.</p>
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px; display:flex; flex-direction:column; gap:18px;">
+          <label style="display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600;">Tên công ty *
+            <input value="{{ fName }}" onChange="{{ setFName }}" placeholder="vd: Acme Robotics" style="border:1px solid #e0e0e0; border-radius:10px; padding:10px 12px; font-size:15px; outline-color:#0071e3;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600;">Website
+            <input value="{{ fWebsite }}" onChange="{{ setFWebsite }}" placeholder="https://acme.com" style="border:1px solid #e0e0e0; border-radius:10px; padding:10px 12px; font-size:15px; outline-color:#0071e3;">
+          </label>
+          <label style="display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600;">LinkedIn
+            <input value="{{ fLinkedin }}" onChange="{{ setFLinkedin }}" placeholder="linkedin.com/company/acme" style="border:1px solid #e0e0e0; border-radius:10px; padding:10px 12px; font-size:15px; outline-color:#0071e3;">
+          </label>
+          <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:6px;">
+            <button onClick="{{ goList }}" style="background:#fafafc; color:#333; border:1px solid #e0e0e0; border-radius:980px; padding:9px 20px; font-size:14px; cursor:pointer;">Huỷ</button>
+            <button onClick="{{ submitAdd }}" style="background:#0066cc; color:#fff; border:none; border-radius:980px; padding:9px 20px; font-size:14px; cursor:pointer;" style-hover="background:#0071e3;">Thêm &amp; enrich</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isImport }}" hint-placeholder-val="{{ false }}">
+      <div style="max-width:560px; margin:0 auto;">
+        <h1 style="font-size:34px; font-weight:600; letter-spacing:-0.374px; margin:0 0 6px;">Import CSV</h1>
+        <p style="font-size:14px; color:#7a7a7a; margin:0 0 28px; line-height:1.47;">File cần tối thiểu các cột <b style="color:#1d1d1f;">name, website, linkedin</b>. Các trường còn lại hệ thống sẽ tự enrich.</p>
+        <div onClick="{{ doImport }}" style="background:#fff; border:2px dashed #e0e0e0; border-radius:18px; padding:56px 28px; text-align:center; cursor:pointer;" style-hover="border-color:#0066cc;">
+          <div style="font-size:40px; font-weight:300; color:#0066cc; line-height:1;">⇪</div>
+          <div style="font-size:15px; font-weight:600; margin-top:12px;">Kéo thả file CSV vào đây</div>
+          <div style="font-size:13px; color:#7a7a7a; margin-top:4px;">hoặc bấm để dùng <span style="color:#0066cc;">file mẫu demo</span></div>
+        </div>
+        <div style="text-align:center; margin-top:20px;">
+          <button onClick="{{ goList }}" style="background:none; border:none; color:#0066cc; font-size:14px; cursor:pointer;">← Quay lại danh sách</button>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isDetail }}" hint-placeholder-val="{{ false }}">
+      <button onClick="{{ goList }}" style="background:none; border:none; color:#0066cc; font-size:14px; cursor:pointer; padding:0; margin-bottom:16px;">← Danh sách công ty</button>
+      <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:24px;">
+        <div>
+          <h1 style="font-size:40px; font-weight:600; letter-spacing:-0.4px; margin:0; line-height:1.1;">{{ c.name }}</h1>
+          <div style="font-size:14px; color:#7a7a7a; margin-top:6px; display:flex; gap:14px;">
+            <a href="{{ c.website }}" target="_blank">{{ c.websiteShort }}</a>
+            <sc-if value="{{ c.hasLinkedin }}" hint-placeholder-val="{{ false }}"><a href="{{ c.linkedin }}" target="_blank">LinkedIn</a></sc-if>
+          </div>
+        </div>
+        <sc-if value="{{ c.canEnrich }}" hint-placeholder-val="{{ false }}">
+          <button onClick="{{ startEnrich }}" style="background:#0066cc; color:#fff; border:none; border-radius:980px; padding:9px 20px; font-size:14px; cursor:pointer; flex-shrink:0;" style-hover="background:#0071e3;">Enrich ngay</button>
+        </sc-if>
+      </div>
+
+      <sc-if value="{{ c.enriching }}" hint-placeholder-val="{{ false }}">
+        <div style="background:#272729; color:#fff; border-radius:18px; padding:24px 28px; margin-bottom:24px;">
+          <div style="font-size:13px; font-weight:600; letter-spacing:0.3px; color:#cccccc; text-transform:uppercase; margin-bottom:16px;">Đang làm giàu dữ liệu</div>
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <sc-for list="{{ steps }}" as="s" hint-placeholder-count="5">
+              <div style="display:flex; align-items:center; gap:12px; opacity:{{ s.opacity }};">
+                <div style="width:22px; height:22px; border-radius:50%; background:{{ s.dotBg }}; border:{{ s.dotBorder }}; display:flex; align-items:center; justify-content:center; font-size:12px; color:#fff; animation:{{ s.anim }}; flex-shrink:0;">{{ s.dotChar }}</div>
+                <div style="font-size:15px; font-weight:{{ s.weight }};">{{ s.label }}</div>
+                <div style="font-size:12px; color:#cccccc;">{{ s.detail }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ c.done }}" hint-placeholder-val="{{ false }}">
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px; margin-bottom:20px; animation:fadeUp 0.4s ease; display:flex; gap:28px; align-items:flex-start;">
+          <div style="text-align:center; flex-shrink:0; width:120px;">
+            <div style="font-size:56px; font-weight:600; letter-spacing:-1px; color:#0066cc; line-height:1;">{{ c.fit }}</div>
+            <div style="font-size:12px; color:#7a7a7a; margin-top:4px;">Fit score / 100</div>
+            <div style="margin-top:10px;"><span style="font-size:12px; font-weight:600; padding:4px 12px; border-radius:980px; background:{{ c.budgetBg }}; color:{{ c.budgetColor }};">Budget: {{ c.budget }}</span></div>
+          </div>
+          <div style="flex:1;">
+            <div style="font-size:21px; font-weight:600; letter-spacing:-0.23px; margin-bottom:8px;">Cơ hội hợp tác</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+              <sc-for list="{{ c.fits }}" as="f" hint-placeholder-count="3">
+                <span style="font-size:12px; font-weight:600; padding:5px 12px; border-radius:980px; background:#f5f5f7; border:1px solid #e0e0e0; color:#1d1d1f;">{{ f }}</span>
+              </sc-for>
+            </div>
+            <p style="font-size:15px; line-height:1.5; margin:0; color:#333;">{{ c.brief }}</p>
+          </div>
+        </div>
+      </sc-if>
+
+      <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px; margin-bottom:20px;">
+        <div style="font-size:17px; font-weight:600; letter-spacing:-0.374px; margin-bottom:4px;">Nguồn cào dữ liệu</div>
+        <div style="font-size:13px; color:#7a7a7a; margin-bottom:16px;">Các trang hệ thống crawl để làm giàu thông tin, kèm trạng thái.</div>
+        <div style="display:flex; flex-direction:column;">
+          <sc-for list="{{ c.sources }}" as="src" hint-placeholder-count="4">
+            <div style="display:grid; grid-template-columns:120px 1fr 130px; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid #f0f0f0;">
+              <div style="font-size:13px; font-weight:600;">{{ src.type }}</div>
+              <a href="{{ src.url }}" target="_blank" style="font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ src.urlShort }}</a>
+              <div style="text-align:right;"><span style="font-size:12px; padding:3px 10px; border-radius:980px; background:{{ src.stBg }}; color:{{ src.stColor }};">{{ src.stLabel }}</span></div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <sc-for list="{{ c.groups }}" as="g" hint-placeholder-count="3">
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px; margin-bottom:20px; animation:fadeUp 0.4s ease;">
+          <div style="font-size:17px; font-weight:600; letter-spacing:-0.374px; margin-bottom:16px;">{{ g.title }}</div>
+          <div style="display:grid; grid-template-columns:{{ g.cols }}; gap:16px 24px;">
+            <sc-for list="{{ g.items }}" as="it" hint-placeholder-count="6">
+              <div>
+                <div style="font-size:11px; font-weight:600; color:#7a7a7a; text-transform:uppercase; letter-spacing:0.4px;">{{ it.k }}</div>
+                <div style="font-size:14px; margin-top:3px; line-height:1.5; color:{{ it.vColor }}; font-style:{{ it.vStyle }};">{{ it.v }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:20px;">
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px;">
+          <div style="font-size:17px; font-weight:600; letter-spacing:-0.374px; margin-bottom:14px;">Tín hiệu gần đây</div>
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <sc-for list="{{ c.signals }}" as="sg" hint-placeholder-count="2">
+              <div style="display:flex; gap:10px; align-items:flex-start;">
+                <span style="font-size:11px; font-weight:600; padding:3px 8px; border-radius:6px; background:#f5f5f7; color:#0066cc; flex-shrink:0; margin-top:1px;">{{ sg.tag }}</span>
+                <span style="font-size:13px; line-height:1.45; color:#333;">{{ sg.text }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ c.noSignals }}" hint-placeholder-val="{{ false }}">
+              <div style="font-size:13px; color:#7a7a7a; font-style:italic;">Chưa có — sẽ được thu thập khi enrich.</div>
+            </sc-if>
+          </div>
+        </div>
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px;">
+          <div style="font-size:17px; font-weight:600; letter-spacing:-0.374px; margin-bottom:14px;">Người liên hệ</div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <sc-for list="{{ c.people }}" as="p" hint-placeholder-count="2">
+              <div onClick="{{ p.open }}" style="display:flex; align-items:center; gap:12px; padding:8px 10px; margin:0 -10px; border-radius:10px; cursor:pointer;" style-hover="background:#f5f5f7;">
+                <div style="width:36px; height:36px; border-radius:50%; background:#f5f5f7; border:1px solid #e0e0e0; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:600; color:#0066cc; flex-shrink:0;">{{ p.initials }}</div>
+                <div style="flex:1;">
+                  <div style="font-size:14px; font-weight:600;">{{ p.name }}</div>
+                  <div style="font-size:12px; color:#7a7a7a;">{{ p.role }}</div>
+                </div>
+                <div style="font-size:14px; color:#7a7a7a;">›</div>
+              </div>
+            </sc-for>
+            <sc-if value="{{ c.noPeople }}" hint-placeholder-val="{{ false }}">
+              <div style="font-size:13px; color:#7a7a7a; font-style:italic;">Chưa có — sẽ được thu thập từ LinkedIn khi enrich.</div>
+            </sc-if>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isPerson }}" hint-placeholder-val="{{ false }}">
+      <button onClick="{{ backToCompany }}" style="background:none; border:none; color:#0066cc; font-size:14px; cursor:pointer; padding:0; margin-bottom:16px;">← {{ person.company }}</button>
+      <div style="max-width:640px;">
+        <div style="display:flex; align-items:center; gap:20px; margin-bottom:24px;">
+          <div style="width:72px; height:72px; border-radius:50%; background:#fff; border:1px solid #e0e0e0; display:flex; align-items:center; justify-content:center; font-size:26px; font-weight:600; color:#0066cc;">{{ person.initials }}</div>
+          <div>
+            <h1 style="font-size:34px; font-weight:600; letter-spacing:-0.374px; margin:0; line-height:1.1;">{{ person.name }}</h1>
+            <div style="font-size:15px; color:#7a7a7a; margin-top:4px;">{{ person.role }} · {{ person.company }}</div>
+          </div>
+        </div>
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px; margin-bottom:20px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px 24px;">
+            <div><div style="font-size:11px; font-weight:600; color:#7a7a7a; text-transform:uppercase; letter-spacing:0.4px;">LinkedIn</div><a href="{{ person.linkedin }}" target="_blank" style="font-size:14px; margin-top:3px; display:inline-block;">Xem hồ sơ</a></div>
+            <div><div style="font-size:11px; font-weight:600; color:#7a7a7a; text-transform:uppercase; letter-spacing:0.4px;">Email (dự đoán)</div><div style="font-size:14px; margin-top:3px;">{{ person.email }}</div></div>
+            <div><div style="font-size:11px; font-weight:600; color:#7a7a7a; text-transform:uppercase; letter-spacing:0.4px;">Vai trò ra quyết định</div><div style="font-size:14px; margin-top:3px;">{{ person.decision }}</div></div>
+            <div><div style="font-size:11px; font-weight:600; color:#7a7a7a; text-transform:uppercase; letter-spacing:0.4px;">Nguồn</div><div style="font-size:14px; margin-top:3px;">LinkedIn (crawl)</div></div>
+          </div>
+        </div>
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px;">
+          <div style="font-size:17px; font-weight:600; letter-spacing:-0.374px; margin-bottom:10px;">Gợi ý tiếp cận</div>
+          <p style="font-size:14px; line-height:1.55; color:#333; margin:0;">{{ person.approach }}</p>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
+      <div style="max-width:640px; margin:0 auto;">
+        <h1 style="font-size:34px; font-weight:600; letter-spacing:-0.374px; margin:0 0 6px;">Cài đặt</h1>
+        <p style="font-size:14px; color:#7a7a7a; margin:0 0 28px; line-height:1.47;">Prompt dùng để AI phân tích và đưa ra cơ hội hợp tác với mỗi công ty. Có thể chỉnh sửa tuỳ theo dịch vụ muốn chào bán.</p>
+        <div style="background:#fff; border:1px solid #e0e0e0; border-radius:18px; padding:28px;">
+          <div style="font-size:13px; font-weight:600; margin-bottom:8px;">Prompt phân tích cơ hội</div>
+          <textarea value="{{ prompt }}" onChange="{{ setPrompt }}" rows="12" style="width:100%; box-sizing:border-box; border:1px solid #e0e0e0; border-radius:10px; padding:12px; font-size:14px; line-height:1.5; resize:vertical; outline-color:#0071e3; font-family:ui-monospace, 'SF Mono', monospace;"></textarea>
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-top:14px;">
+            <button onClick="{{ resetPrompt }}" style="background:none; border:none; color:#0066cc; font-size:13px; cursor:pointer; padding:0;">Khôi phục mặc định</button>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}"><span style="font-size:13px; color:#7a7a7a;">{{ toast }}</span></sc-if>
+              <button onClick="{{ savePrompt }}" style="background:#0066cc; color:#fff; border:none; border-radius:980px; padding:9px 22px; font-size:14px; cursor:pointer;" style-hover="background:#0071e3;">Lưu</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+  </main>
+
+  <footer style="border-top:1px solid #e0e0e0; padding:20px 0;">
+    <div style="width:1080px; max-width:94%; margin:0 auto; font-size:12px; color:#7a7a7a;">HiLab Prospector — prototype đề bài sinh viên · enrichment được mô phỏng, không crawl thật</div>
+  </footer>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;enrichStepMs&quot;: {&quot;editor&quot;: &quot;range&quot;, &quot;default&quot;: 1300, &quot;min&quot;: 300, &quot;max&quot;: 3000, &quot;step&quot;: 100, &quot;unit&quot;: &quot;ms&quot;, &quot;tsType&quot;: &quot;number&quot;, &quot;section&quot;: &quot;Mô phỏng&quot;}, &quot;skipLogin&quot;: {&quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: false, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Demo&quot;}}">
+const DEFAULT_PROMPT = `Bạn là chuyên gia phát triển kinh doanh của HiLab (dịch vụ: staff augmentation, phát triển AI platform, dự án outsourcing trọn gói).
+
+Dựa trên toàn bộ dữ liệu đã enrich của công ty (ngành, quy mô, funding, tech stack, tin tuyển dụng, tín hiệu gần đây):
+1. Chấm fit score 0-100 theo tiêu chí: quy mô 20-500 nhân sự, có đội ngũ engineering, có ngân sách (funding/doanh thu), đang mở rộng.
+2. Xác định loại cơ hội phù hợp: STAFF_AUG, AI_PLATFORM, PROJECT_BASED, SOLUTION_PARTNER.
+3. Đánh giá tín hiệu ngân sách: HIGH / MEDIUM / LOW.
+4. Viết call brief ngắn gọn: nên tiếp cận thế nào, chào dịch vụ gì, với ai.`;
+
+const STEP_DEFS = [
+  { label: 'Đọc website công ty', detail: 'mô tả, ngành, từ khoá' },
+  { label: 'Quét LinkedIn', detail: 'nhân sự, người liên hệ, bài đăng' },
+  { label: 'Cào trang tuyển dụng & tin tức', detail: 'careers page, Crunchbase, báo chí' },
+  { label: 'Phân tích tech stack', detail: 'công nghệ đang dùng' },
+  { label: 'AI đánh giá cơ hội', detail: 'chạy prompt trong Cài đặt' },
+];
+
+// Toàn bộ field theo file CSV — nhóm hiển thị
+const FIELD_GROUPS = [
+  { title: 'Liên hệ & mạng xã hội', cols: '1fr 1fr 1fr', keys: [
+    ['website','Website'],['linkedin','LinkedIn'],['facebook','Facebook'],['twitter','Twitter / X'],
+    ['companyPhone','Điện thoại'],['street','Địa chỉ'],['city','Thành phố'],['country','Quốc gia'],['postcode','Postcode'] ] },
+  { title: 'Quy mô & phân loại', cols: '1fr 1fr 1fr', keys: [
+    ['industry','Ngành'],['employeeCount','Nhân sự'],['foundedYear','Năm thành lập'],
+    ['sicCodes','SIC codes'],['naicsCodes','NAICS codes'],['parentCompanyName','Công ty mẹ'],
+    ['keywords','Từ khoá'],['technologies','Công nghệ (phát hiện)'],['retailLocations','Điểm bán lẻ'] ] },
+  { title: 'Tài chính', cols: '1fr 1fr 1fr', keys: [
+    ['annualRevenueUsd','Doanh thu năm (USD)'],['totalFunding','Tổng funding'],['latestFundingRound','Vòng gần nhất'],
+    ['latestFundingAmount','Số tiền vòng gần nhất'],['lastRaisedAt','Ngày gọi vốn gần nhất'] ] },
+  { title: 'Đánh giá AI', cols: '1fr 1fr 1fr', keys: [
+    ['fitScore','Fit score'],['companyStage','Giai đoạn'],['budgetSignal','Tín hiệu ngân sách'],
+    ['potentialFit','Loại cơ hội'],['techStack','Tech stack (phân loại)'],['bantTimeline','BANT timeline'],
+    ['budgetEvidence','Bằng chứng ngân sách'],['fitNote','Ghi chú fit'] ] },
+  { title: 'Bối cảnh (AI tổng hợp)', cols: '1fr', keys: [
+    ['bgSummary','Tóm tắt'],['bgOverview','Tổng quan'],['bgBusinessModel','Mô hình kinh doanh'],
+    ['bgMarketGrowth','Thị trường & tăng trưởng'],['bgTechTeam','Đội ngũ kỹ thuật'],['bgTechLandscape','Hạ tầng công nghệ'],
+    ['bgPainPoints','Pain points'],['bgRoadmap','Roadmap'],['bgCallBrief','Call brief'] ] },
+];
+
+const SEED = [
+  { id: 'adv', name: 'Adventus.io', website: 'https://adventus.io', linkedin: 'https://linkedin.com/company/adventusio', facebook: 'https://facebook.com/adventus.io', twitter: '', status: 'DONE',
+    companyPhone: '+61 1300 083 439', street: '105 Cecil St', city: 'Singapore', country: 'Singapore', postcode: '069534',
+    industry: 'Technology, Information and Internet', employeeCount: '400', foundedYear: '2020',
+    sicCodes: '8299, 8221, 7372', naicsCodes: '54151, 611710, 513210', parentCompanyName: '', retailLocations: '',
+    keywords: 'SaaS, EdTech, Marketplace, Student Recruitment, AI', technologies: 'Casper AI, SaaS automation platforms',
+    annualRevenueUsd: '$36.6M', totalFunding: '$30M', latestFundingRound: 'Series B', latestFundingAmount: '$14.7M', lastRaisedAt: '2023-05-22',
+    fitScore: 90, companyStage: 'GROWTH', budgetSignal: 'HIGH', potentialFit: ['STAFF_AUG','AI_PLATFORM','PROJECT_BASED'], techStack: 'AI_ML',
+    bantTimeline: 'Đang tuyển engineering — nhu cầu trong 1-2 quý', budgetEvidence: 'Series B AUD $22M để mở rộng SaaS + AI',
+    fitNote: 'Đúng tệp 20-500 nhân sự, HQ Singapore, đang scale engineering',
+    bgSummary: 'Marketplace EdTech trụ sở Singapore kết nối trường, agent tuyển sinh và sinh viên; 273 nhân sự; Series B để scale SaaS và AI (Casper AI); đang tuyển kỹ sư.',
+    bgOverview: 'SaaS marketplace và dịch vụ tech-enabled trong mảng tuyển sinh đại học quốc tế.',
+    bgBusinessModel: 'B2B marketplace: phí nền tảng, hoa hồng agent, dịch vụ admissions/compliance white-label (APS).',
+    bgMarketGrowth: 'Mở rộng đối tác với UTS College, London Metropolitan University; phủ 15+ quốc gia.',
+    bgTechTeam: 'Đội engineering in-house, đang tuyển 5 vị trí.', bgTechLandscape: 'Nền tảng marketplace có AI (Casper AI mock interview), công cụ quản lý hồ sơ, web app cho recruiter.',
+    bgPainPoints: 'Thiếu năng lực engineering để xây các tính năng AI chuyên sâu song song với vận hành nền tảng.',
+    bgRoadmap: 'Mở rộng AI tools cho agent và sinh viên; tăng độ phủ thị trường.',
+    bgCallBrief: 'Chào staff augmentation cho đội engineering + năng lực xây AI platform. Mở đầu bằng Casper AI và 5 vị trí đang tuyển.',
+    brief: 'Đang tuyển 5 vị trí engineering và vừa gọi vốn Series B để mở rộng SaaS + AI (Casper AI). Chào staff augmentation cho đội engineering và dịch vụ xây dựng AI platform.',
+    signals: [ { tag: 'HIRING', text: 'Trang careers đang mở 5 vị trí engineering.' }, { tag: 'EXPANSION', text: 'Top 12 Agents của UTS College — đang mở rộng đối tác tại 15+ quốc gia.' } ],
+    people: [ { name: 'Gary Chia', role: 'Senior Director, Partnerships', linkedin: 'https://linkedin.com/in/garychia' }, { name: 'Ravin Sandhu', role: 'Executive Director', linkedin: 'https://linkedin.com/in/ravinsandhu' }, { name: 'Prateek Takiar', role: 'Director, Strategic Projects', linkedin: 'https://linkedin.com/in/prateektakiar' } ] },
+  { id: 'sup', name: 'Supabase', website: 'https://supabase.com', linkedin: 'https://linkedin.com/company/supabase', facebook: '', twitter: 'https://twitter.com/supabase', status: 'DONE',
+    companyPhone: '+1 469-317-3436', street: '970 Toa Payoh N', city: 'Singapore', country: 'Singapore', postcode: '318992',
+    industry: 'IT Services and IT Consulting', employeeCount: '390', foundedYear: '2020',
+    sicCodes: '7375', naicsCodes: '54151, 51321', parentCompanyName: '', retailLocations: '',
+    keywords: 'Postgres, Database, Auth, Edge Functions, Open Source, MCP', technologies: 'Postgres, pgvector, Deno, REST, GraphQL, React, Next.js, Flutter, Docker, MCP',
+    annualRevenueUsd: '$16M', totalFunding: '$1B', latestFundingRound: 'Series B', latestFundingAmount: '$80M', lastRaisedAt: '2026-06-01',
+    fitScore: 90, companyStage: 'GROWTH', budgetSignal: 'HIGH', potentialFit: ['STAFF_AUG','PROJECT_BASED','AI_PLATFORM','SOLUTION_PARTNER'], techStack: 'JS_TS, PYTHON, DATA, AI_ML',
+    bantTimeline: 'Vừa gọi vốn lớn — ngân sách sẵn sàng', budgetEvidence: 'Gọi $80M (06/2026), tổng funding vượt $1B',
+    fitNote: '414 nhân sự — đúng tệp mục tiêu; nền tảng developer lõi',
+    bgSummary: 'Nền tảng Postgres mã nguồn mở thay thế Firebase: managed DB, auth, vector, edge functions, storage, realtime API. Cơ hội: tooling nội bộ/AI platform, augmentation quanh vector search, MCP, data pipelines.',
+    bgOverview: 'Backend-as-a-service mã nguồn mở cho developer, AI builder, startup, agency và enterprise.',
+    bgBusinessModel: 'B2B developer platform: managed backend trên Postgres — Auth, Realtime, Storage, Edge Functions (Deno), Data APIs, pgvector, MCP server.',
+    bgMarketGrowth: '', bgTechTeam: 'Đội engineering gồm cựu kỹ sư AWS, Google, Palantir, Stripe, YC.',
+    bgTechLandscape: 'Postgres, pgvector, RLS, Deno, S3-compatible storage.', bgPainPoints: '', bgRoadmap: '',
+    bgCallBrief: 'Tiếp cận đội platform engineering với đề xuất augmentation quanh vector search, MCP integrations, data pipelines.',
+    brief: 'Nền tảng developer đang tăng trưởng mạnh, phù hợp augmentation quanh vector search, MCP integrations và data pipelines.',
+    signals: [ { tag: 'FUNDING', text: 'Gọi vốn $80M (06/2026), tổng funding vượt $1B.' } ],
+    people: [ { name: 'Rand Arete', role: 'AI Product Leader', linkedin: 'https://linkedin.com/in/randarete' }, { name: 'Teemu Kinos', role: 'Supasquad', linkedin: 'https://linkedin.com/in/teemukinos' } ] },
+  { id: 'syn', name: 'Synagie', website: 'https://synagie.com', linkedin: 'https://linkedin.com/company/synagie', facebook: '', twitter: 'https://twitter.com/Synagiecorp', status: 'DONE',
+    companyPhone: '+65 6381 6757', street: '38 Jalan Pemimpin', city: 'Singapore', country: 'Singapore', postcode: '577178',
+    industry: 'Technology, Information and Internet', employeeCount: '359', foundedYear: '2015',
+    sicCodes: '7375', naicsCodes: '54151, 513210, 493110, 519290', parentCompanyName: 'Synagistics Limited (HKEX: 2562)', retailLocations: '',
+    keywords: 'AI Commerce, Digital Commerce, Performance Marketing, Live Commerce', technologies: 'Singdata Lakehouse, OpenClaw AI agents, Layer-1 Blockchain, Geene 2.0 Multi-LLM',
+    annualRevenueUsd: '$11.7M', totalFunding: '$7.2M', latestFundingRound: 'Other', latestFundingAmount: '$7.2M', lastRaisedAt: '2018-08-01',
+    fitScore: 85, companyStage: 'ENTERPRISE', budgetSignal: 'HIGH', potentialFit: ['STAFF_AUG','PROJECT_BASED','AI_PLATFORM'], techStack: 'PYTHON, DATA, AI_ML',
+    bantTimeline: 'Vừa ra mắt Geene 2.0 — nhu cầu AI/data ngay', budgetEvidence: 'Công ty mẹ niêm yết HKEX; đầu tư mạnh vào hệ sinh thái AI',
+    fitNote: '~359 nhân sự, HQ Singapore, phục vụ 600+ thương hiệu ĐNA',
+    bgSummary: 'Nền tảng quản trị thương mại số dùng AI (thuộc Synagistics, HKEX: 2562), 600+ brand partner tại Đông Nam Á. Vừa ra mắt Geene 2.0 và bổ nhiệm CEO mới John Wu.',
+    bgOverview: 'Digital commerce management platform cho thương hiệu tại Đông Nam Á.',
+    bgBusinessModel: 'B2B: quản trị e-commerce trọn gói, performance marketing, live commerce, AI ecosystem (Geene).',
+    bgMarketGrowth: 'Mở rộng hệ sinh thái Geene 2.0 gồm data, media, commerce, blockchain.',
+    bgTechTeam: '', bgTechLandscape: 'Geene 2.0 Multi-LLM, Singdata Lakehouse, OpenClaw AI agents, Layer-1 Blockchain.',
+    bgPainPoints: 'Cần năng lực AI/data engineering để hiện thực hoá hệ sinh thái Geene 2.0.', bgRoadmap: 'Triển khai Geene 2.0 cho khách hàng enterprise.',
+    bgCallBrief: 'Thời điểm tốt: CEO mới + Geene 2.0 mới ra mắt. Chào năng lực AI/data engineering theo dự án.',
+    brief: 'Vừa ra mắt Geene 2.0 (hệ sinh thái AI doanh nghiệp) và bổ nhiệm CEO mới — thời điểm tốt để chào năng lực AI/data engineering theo dự án.',
+    signals: [ { tag: 'PRODUCT', text: 'Ra mắt Geene 2.0 — hệ sinh thái AI gồm data, media, commerce, blockchain.' }, { tag: 'LEADERSHIP', text: 'Bổ nhiệm CEO mới John Wu; founder Olive Tai làm Chairman.' } ],
+    people: [ { name: 'John Wu', role: 'CEO', linkedin: 'https://linkedin.com/in/johnwu' }, { name: 'Olive Tai', role: 'Founder & Chairman', linkedin: 'https://linkedin.com/in/olivetai' } ] },
+  { id: 'lnk', name: 'LinkSure Network', website: 'https://wifi.com', linkedin: 'https://linkedin.com/company/linksure-network', status: 'PENDING' },
+];
+
+const IMPORT_ROWS = [
+  { id: 'imp1', name: 'INMAGINE', website: 'https://123rf.com', linkedin: 'https://linkedin.com/company/inmagine-group', status: 'PENDING' },
+  { id: 'imp2', name: 'MiniMax', website: 'https://minimax.io', linkedin: 'https://linkedin.com/company/minimax-ai', status: 'PENDING' },
+  { id: 'imp3', name: 'Helius Technologies', website: 'https://helius-tech.com', linkedin: 'https://linkedin.com/company/helius-technologies', status: 'PENDING' },
+];
+
+const GENERIC = {
+  facebook: '', twitter: '', companyPhone: '+65 6xxx xxxx', street: '', city: 'Singapore', country: 'Singapore', postcode: '',
+  industry: 'Technology, Information and Internet', employeeCount: '180', foundedYear: '2018',
+  sicCodes: '7372', naicsCodes: '54151', parentCompanyName: '', retailLocations: '',
+  keywords: 'SaaS, B2B, Digital Platform', technologies: 'Cloud (AWS), React, Node.js, PostgreSQL',
+  annualRevenueUsd: '$8–15M (ước tính)', totalFunding: '', latestFundingRound: '', latestFundingAmount: '', lastRaisedAt: '',
+  companyStage: 'GROWTH', budgetSignal: 'MEDIUM', potentialFit: ['STAFF_AUG','PROJECT_BASED'], techStack: 'JS_TS, DATA',
+  bantTimeline: 'Chưa xác định — cần discovery call', budgetEvidence: 'Doanh thu ước tính từ quy mô nhân sự',
+  fitNote: 'Quy mô nằm trong tệp mục tiêu 20-500 nhân sự',
+  bgSummary: 'Công ty công nghệ đang tăng trưởng, vận hành nền tảng số cho thị trường khu vực (tổng hợp từ website và LinkedIn).',
+  bgOverview: 'Nền tảng số B2B phục vụ thị trường khu vực.', bgBusinessModel: 'SaaS/subscription kết hợp dịch vụ.',
+  bgMarketGrowth: '', bgTechTeam: 'Có đội engineering nội bộ (theo tin tuyển dụng).', bgTechLandscape: 'Cloud-native, web stack hiện đại.',
+  bgPainPoints: '', bgRoadmap: '',
+  bgCallBrief: 'Tiếp cận với đề xuất staff augmentation linh hoạt, sau đó mở rộng sang dự án trọn gói.',
+  brief: 'Quy mô nằm trong tệp mục tiêu, có đội engineering nội bộ. Tiếp cận với đề xuất staff augmentation linh hoạt, sau đó mở rộng sang dự án trọn gói.',
+  signals: [ { tag: 'HIRING', text: 'Trang careers có tin tuyển dụng engineering.' } ],
+  people: [ { name: 'Alex Tan', role: 'CTO', linkedin: 'https://linkedin.com/in/demo' }, { name: 'Minh Pham', role: 'VP Engineering', linkedin: 'https://linkedin.com/in/demo' } ] };
+
+const initials = n => n.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+
+class Component extends DCLogic {
+  state = {
+    view: 'login', authMode: 'login',
+    companies: SEED.map(c => ({ ...c })), selId: null, personIdx: -1, step: -1,
+    prompt: (typeof localStorage !== 'undefined' && localStorage.getItem('hilab-opp-prompt')) || DEFAULT_PROMPT,
+    toast: '', form: { name: '', website: '', linkedin: '' },
+  };
+  componentDidMount() { if (this.props.skipLogin) this.setState({ view: 'list' }); }
+  componentWillUnmount() { clearTimeout(this._t); clearTimeout(this._toastT); }
+  showToast(msg) {
+    clearTimeout(this._toastT);
+    this.setState({ toast: msg });
+    this._toastT = setTimeout(() => this.setState({ toast: '' }), 3000);
+  }
+  startEnrichFor(id) {
+    clearTimeout(this._t);
+    this.setState(s => ({ selId: id, view: 'detail', step: 0,
+      companies: s.companies.map(c => c.id === id ? { ...c, status: 'ENRICHING' } : c) }));
+    const ms = this.props.enrichStepMs ?? 1300;
+    const tick = () => {
+      this._t = setTimeout(() => {
+        const next = this.state.step + 1;
+        if (next >= STEP_DEFS.length) {
+          this.setState(s => ({ step: -1, companies: s.companies.map(c => {
+            if (c.id !== s.selId) return c;
+            const fitScore = 68 + Math.floor(Math.random() * 20);
+            return { ...GENERIC, ...c, fitScore, status: 'DONE' };
+          }) }));
+        } else { this.setState({ step: next }); tick(); }
+      }, ms);
+    };
+    tick();
+  }
+  renderVals() {
+    const s = this.state;
+    const stMap = { DONE: ['Đã enrich', '#e8f2ec', '#1d7a46'], PENDING: ['Chưa enrich', '#f5f5f7', '#7a7a7a'], ENRICHING: ['Đang enrich…', '#e8f0fb', '#0066cc'] };
+    const rows = s.companies.map(c => {
+      const [stLabel, stBg, stColor] = stMap[c.status];
+      return { name: c.name, website: (c.website || '').replace(/https?:\/\//, ''), industry: c.industry || '—',
+        employees: c.employeeCount || '—', stLabel, stBg, stColor,
+        fit: c.status === 'DONE' ? String(c.fitScore) : '—', fitColor: c.status === 'DONE' && c.fitScore >= 85 ? '#0066cc' : '#1d1d1f',
+        open: () => this.setState({ view: 'detail', selId: c.id }) };
+    });
+    const sel = s.companies.find(c => c.id === s.selId);
+    const enriching = !!sel && sel.status === 'ENRICHING';
+    const done = !!sel && sel.status === 'DONE';
+    const steps = STEP_DEFS.map((d, i) => {
+      const st = s.step > i ? 'done' : s.step === i ? 'active' : 'wait';
+      return { label: d.label, detail: st === 'active' ? d.detail : (st === 'done' ? '✓ xong' : ''),
+        dotBg: st === 'done' ? '#1d7a46' : st === 'active' ? '#0066cc' : 'transparent',
+        dotBorder: st === 'wait' ? '1px solid #555' : 'none',
+        dotChar: st === 'done' ? '✓' : st === 'active' ? '◌' : '',
+        anim: st === 'active' ? 'spin 1s linear infinite' : 'none',
+        opacity: st === 'wait' ? '0.45' : '1', weight: st === 'active' ? '600' : '400' };
+    });
+    const val = k => {
+      const v = sel ? sel[k] : '';
+      if (Array.isArray(v)) return v.join(', ');
+      return v === undefined || v === null ? '' : String(v);
+    };
+    const groups = sel ? FIELD_GROUPS.map(g => ({
+      title: g.title, cols: g.cols,
+      items: g.keys.map(([k, label]) => {
+        const v = val(k);
+        return v ? { k: label, v, vColor: '#1d1d1f', vStyle: 'normal' }
+          : { k: label, v: 'Chưa có — sẽ được enrich', vColor: '#7a7a7a', vStyle: 'italic' };
+      }),
+    })) : [];
+    // Nguồn cào + trạng thái theo tiến trình
+    const srcStatus = idx => {
+      if (done) return 'DONE';
+      if (enriching) return s.step > idx ? 'DONE' : s.step === idx ? 'CRAWLING' : 'WAIT';
+      return 'WAIT';
+    };
+    const srcMap = { DONE: ['Đã cào', '#e8f2ec', '#1d7a46'], CRAWLING: ['Đang cào…', '#e8f0fb', '#0066cc'], WAIT: ['Chờ', '#f5f5f7', '#7a7a7a'] };
+    const sources = sel ? [
+      { type: 'Website', url: sel.website || '#', stepIdx: 0 },
+      { type: 'LinkedIn', url: sel.linkedin || '#', stepIdx: 1 },
+      { type: 'Tuyển dụng', url: (sel.website || '') + '/careers', stepIdx: 2 },
+      { type: 'Tin tức', url: 'https://news.google.com/search?q=' + encodeURIComponent(sel.name), stepIdx: 2 },
+    ].map(x => {
+      const [stLabel, stBg, stColor] = srcMap[srcStatus(x.stepIdx)];
+      return { type: x.type, url: x.url, urlShort: x.url.replace(/https?:\/\//, ''), stLabel, stBg, stColor };
+    }) : [];
+    const peopleArr = (sel && sel.people) || [];
+    const c = sel ? {
+      name: sel.name, website: sel.website || '#', websiteShort: (sel.website || '').replace(/https?:\/\//, ''),
+      linkedin: sel.linkedin || '#', hasLinkedin: !!sel.linkedin,
+      canEnrich: sel.status === 'PENDING', enriching, done,
+      fit: String(sel.fitScore || ''), budget: sel.budgetSignal || '',
+      budgetBg: sel.budgetSignal === 'HIGH' ? '#e8f2ec' : '#fdf3e3', budgetColor: sel.budgetSignal === 'HIGH' ? '#1d7a46' : '#9a6b1a',
+      fits: sel.potentialFit || [], brief: sel.brief || sel.bgCallBrief || '',
+      groups, sources,
+      signals: (sel.signals || []), noSignals: !(sel.signals || []).length,
+      people: peopleArr.map((p, i) => ({ name: p.name, role: p.role, initials: initials(p.name),
+        open: () => this.setState({ view: 'person', personIdx: i }) })),
+      noPeople: !peopleArr.length,
+    } : { groups: [], sources: [], fits: [], signals: [], people: [] };
+    const pSel = sel && s.personIdx >= 0 ? peopleArr[s.personIdx] : null;
+    const person = pSel ? {
+      name: pSel.name, role: pSel.role, company: sel.name, initials: initials(pSel.name),
+      linkedin: pSel.linkedin || '#',
+      email: pSel.name.toLowerCase().split(' ')[0] + '@' + (sel.website || 'company.com').replace(/https?:\/\//, '').replace(/\/.*/, ''),
+      decision: /CEO|CTO|Founder|Chairman|Executive|President|VP/i.test(pSel.role) ? 'Người ra quyết định' : 'Người ảnh hưởng',
+      approach: 'Kết nối qua LinkedIn với thông điệp cá nhân hoá theo tín hiệu gần đây của ' + sel.name + '. Nhắc tới cơ hội ' + ((sel.potentialFit || []).join(', ') || 'hợp tác') + ' và đề xuất một discovery call 30 phút.',
+    } : {};
+    const titles = { list: 'Danh sách công ty', add: 'Thêm công ty', import: 'Import CSV', detail: sel ? sel.name : '', person: pSel ? pSel.name : '', settings: 'Cài đặt' };
+    const isRegister = s.authMode === 'register';
+    return {
+      isLogin: s.view === 'login', isAuth: s.view !== 'login',
+      isList: s.view === 'list', isAdd: s.view === 'add', isImport: s.view === 'import',
+      isDetail: s.view === 'detail', isPerson: s.view === 'person', isSettings: s.view === 'settings',
+      isRegister, authCta: isRegister ? 'Tạo tài khoản' : 'Đăng nhập',
+      loginTabBg: isRegister ? 'transparent' : '#fff', loginTabColor: isRegister ? '#7a7a7a' : '#1d1d1f',
+      regTabBg: isRegister ? '#fff' : 'transparent', regTabColor: isRegister ? '#1d1d1f' : '#7a7a7a',
+      setModeLogin: () => this.setState({ authMode: 'login' }),
+      setModeRegister: () => this.setState({ authMode: 'register' }),
+      doAuth: () => this.setState({ view: 'list' }),
+      doLogout: () => this.setState({ view: 'login', authMode: 'login' }),
+      pageTitle: titles[s.view] || '', rows, steps, c, person,
+      companyCountLabel: s.companies.length + ' công ty · ' + s.companies.filter(x => x.status === 'DONE').length + ' đã enrich',
+      toast: s.toast, hasToast: !!s.toast, prompt: s.prompt,
+      fName: s.form.name, fWebsite: s.form.website, fLinkedin: s.form.linkedin,
+      setFName: e => this.setState(st => ({ form: { ...st.form, name: e.target.value } })),
+      setFWebsite: e => this.setState(st => ({ form: { ...st.form, website: e.target.value } })),
+      setFLinkedin: e => this.setState(st => ({ form: { ...st.form, linkedin: e.target.value } })),
+      goList: () => this.setState({ view: 'list' }),
+      goAdd: () => this.setState({ view: 'add', form: { name: '', website: '', linkedin: '' } }),
+      goImport: () => this.setState({ view: 'import' }),
+      goSettings: () => this.setState({ view: 'settings' }),
+      backToCompany: () => this.setState({ view: 'detail', personIdx: -1 }),
+      submitAdd: () => {
+        const f = this.state.form;
+        if (!f.name.trim()) { this.showToast('Cần nhập tên công ty'); return; }
+        const id = 'c' + Date.now();
+        this.setState(st => ({ companies: [{ id, name: f.name.trim(), website: f.website.trim(), linkedin: f.linkedin.trim(), status: 'PENDING' }, ...st.companies] }),
+          () => this.startEnrichFor(id));
+      },
+      doImport: () => {
+        const fresh = IMPORT_ROWS.filter(r => !this.state.companies.some(c => c.id === r.id)).map(r => ({ ...r }));
+        this.setState(st => ({ companies: [...fresh, ...st.companies], view: 'list' }));
+        this.showToast(fresh.length ? 'Đã import ' + fresh.length + ' công ty từ file mẫu — bấm vào từng công ty để enrich.' : 'File mẫu đã được import trước đó.');
+      },
+      startEnrich: () => this.startEnrichFor(this.state.selId),
+      setPrompt: e => this.setState({ prompt: e.target.value }),
+      savePrompt: () => { try { localStorage.setItem('hilab-opp-prompt', this.state.prompt); } catch (e) {} this.showToast('Đã lưu prompt'); },
+      resetPrompt: () => { this.setState({ prompt: DEFAULT_PROMPT }); try { localStorage.setItem('hilab-opp-prompt', DEFAULT_PROMPT); } catch (e) {} this.showToast('Đã khôi phục mặc định'); },
+    };
+  }
+}
+</script>
+</body>
+</html>
