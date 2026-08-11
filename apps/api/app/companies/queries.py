@@ -13,6 +13,7 @@ from app.companies.schemas import (
     SignalResponse,
     SourceAttemptResponse,
 )
+from app.enrichment.normalize import field_status_snapshot
 from app.models.enums import EnrichmentStatus, SourceUsage
 from app.models.tables import (
     Company,
@@ -177,6 +178,7 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
             for signal in signals
         ],
         opportunity_assessment=assessment_payload,
+        canonical_field_states=field_status_snapshot(summary.canonical_fields.model_dump()),
     )
 
 

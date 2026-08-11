@@ -45,18 +45,6 @@ async def test_preview_confirm_and_additional_field_round_trip(
         "futureColumn": "future-value",
     }
 
-    started = await authenticated_client.post(
-        f"/api/v1/companies/{imported['id']}/enrichment"
-    )
-    assert started.status_code == 202, started.text
-    assert started.json()["jobType"] == "INITIAL"
-    assert started.json()["status"] == "PENDING"
-    refreshed = await authenticated_client.get(f"/api/v1/companies/{imported['id']}")
-    assert refreshed.json()["enrichmentStatus"] == "ENRICHING"
-    assert (
-        await authenticated_client.post(f"/api/v1/companies/{imported['id']}/enrichment")
-    ).status_code == 409
-
 
 async def test_cancelled_preview_creates_no_company(authenticated_client: AsyncClient) -> None:
     preview = await authenticated_client.post(

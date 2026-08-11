@@ -1,6 +1,7 @@
 const STATUS_META: Record<string, { label: string; tone: string }> = {
   PENDING: { label: 'Chưa enrich', tone: 'neutral' },
-  ENRICHING: { label: 'Đang enrich…', tone: 'info' },
+  QUEUED: { label: 'Đang chờ', tone: 'info' },
+  RUNNING: { label: 'Đang enrich…', tone: 'info' },
   DONE: { label: 'Đã enrich', tone: 'success' },
   COMPLETED: { label: 'Hoàn tất', tone: 'success' },
   FAILED: { label: 'Thất bại', tone: 'danger' },

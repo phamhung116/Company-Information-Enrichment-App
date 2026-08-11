@@ -1,0 +1,3 @@
+display_name: "Crawl Normalize Output"
+short_description: "Normalize crawl output into the Company Enrichment schema without inventing data."
+default_prompt: "Normalize raw website, LinkedIn, or Apify crawl output into the Company Enrichment schema. Preserve provenance, keep missing values missing, route extras into additionalFields, and never invent values not present in the crawl data."

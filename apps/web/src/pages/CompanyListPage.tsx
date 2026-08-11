@@ -2,7 +2,6 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react'
 import { ErrorState, LoadingState } from '../components/Feedback'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, errorMessage } from '../lib/api'
-import { isHighFitScore } from '../lib/companyPresentation'
 import { navigate } from '../lib/navigation'
 import type { CompanyPage } from '../types'
 
@@ -61,7 +60,8 @@ export function CompanyListPage() {
           <select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value) }}>
             <option value="">Tất cả trạng thái</option>
             <option value="PENDING">Chưa enrich</option>
-            <option value="ENRICHING">Đang enrich</option>
+            <option value="QUEUED">Đang chờ</option>
+            <option value="RUNNING">Đang enrich</option>
             <option value="DONE">Đã enrich</option>
             <option value="FAILED">Thất bại</option>
           </select>
@@ -87,7 +87,7 @@ export function CompanyListPage() {
                     <td data-label="Ngành">{fields.industry || '—'}</td>
                     <td data-label="Nhân sự">{fields.employeeCount?.toLocaleString('vi-VN') || '—'}</td>
                     <td data-label="Trạng thái"><StatusBadge status={company.enrichmentStatus} /></td>
-                    <td data-label="Fit score" className={`align-right fit-score${isHighFitScore(fields.fitScore) ? ' high-fit' : ''}`}>{fields.fitScore ?? '—'}</td>
+                    <td data-label="Fit score" className="align-right fit-score">{fields.fitScore ?? '—'}</td>
                   </tr>
                 )
               })}

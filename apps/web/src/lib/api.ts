@@ -4,7 +4,6 @@ import type {
   CompanyPage,
   CompanySummary,
   Contact,
-  EnrichmentJobSummary,
   ImportPreview,
   User,
 } from '../types'
@@ -65,8 +64,6 @@ export const api = {
     return request<CompanyPage>(`/companies?${query}`)
   },
   company: (id: string) => request<CompanyDetail>(`/companies/${id}`),
-  startEnrichment: (id: string) =>
-    request<EnrichmentJobSummary>(`/companies/${id}/enrichment`, { method: 'POST' }),
   contact: (companyId: string, contactId: string) =>
     request<Contact>(`/companies/${companyId}/contacts/${contactId}`),
   createCompany: (payload: { name: string; website?: string; linkedin?: string }) =>

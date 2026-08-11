@@ -1,10 +1,4 @@
-export type EnrichmentStatus = 'PENDING' | 'ENRICHING' | 'DONE' | 'FAILED'
-
-export interface EnrichmentJobSummary {
-  id: string
-  companyId: string
-  status: EnrichmentStatus
-}
+export type EnrichmentStatus = 'PENDING' | 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
 
 export interface User {
   id: string
@@ -90,6 +84,7 @@ export interface Contact {
   name: string
   title: string | null
   predictedEmail: string | null
+  emailKind: string | null
   linkedinUrl: string | null
   decisionMakingRole: string | null
 }

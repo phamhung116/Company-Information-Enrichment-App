@@ -121,12 +121,14 @@ work is active, and inspect the final or partial company record.
    sources are fetched, successful snapshots are referenced without refetching or mutation, and the
    previous canonical data and valid assessment remain active while retry work runs.
 7. **AC-012 / FR-012, FR-013** — **Given** an accessible company website with supported public home,
-   about, and careers content, **When** website enrichment runs, **Then** supported company,
-   classification, technology, and hiring data are normalized into the company record with source
-   provenance.
+   about, careers, contact, or sitemap-discoverable content, **When** website enrichment runs,
+   **Then** supported company, classification, technology, contact, and hiring data are normalized
+   into the company record with source provenance, using homepage-first discovery plus internal-link
+   and sitemap expansion when available.
 8. **AC-013 / FR-012, FR-014** — **Given** an available and authorized LinkedIn access method,
    **When** LinkedIn enrichment succeeds, **Then** available company description, industry,
-   employee count, contacts, and recent-post data are normalized with LinkedIn provenance.
+   employee count, contacts, and recent-post data are normalized with LinkedIn provenance, and
+   throttling respects the job deadline instead of waiting past it.
 9. **AC-014 / FR-015** — **Given** accessible careers or public-news content containing a recent
    business or hiring signal, **When** the applicable source succeeds, **Then** the signal is stored
    with its type, date when known, content, verification state when known, and source provenance.
@@ -398,13 +400,16 @@ company seeds into traceable company intelligence and a structured assessment of
   isolates source-specific authentication, rate limits, retries, result mapping, and errors.
 - **FR-013**: Website enrichment MUST collect available supported data from the company home page,
   about content, and careers content, including description, industry, keywords, technologies, and
-  hiring information, with source provenance.
+  hiring information, with source provenance. The adapter MUST follow internal links on the same
+  domain for about/careers-style pages and MAY fall back to a headless browser when the page is
+  heavily client-rendered or otherwise sparse.
 - **FR-014**: LinkedIn enrichment MUST collect available company description, employee count,
   industry, contacts, and recent posts using authorized access. It MUST apply rate limiting, retries,
   and explicit handling of blocked access. LinkedIn outbound concurrency and minimum request interval
   MUST be configurable and shared across workers, with defaults of one concurrent request and five
   seconds between request starts. HTTP 429 MUST honor a valid `Retry-After`; automatic attempts MUST
-  stop at the configured limit, default three, and exhaustion MUST fail only the LinkedIn source.
+  stop at the configured limit, default three, and exhaustion MUST fail only the LinkedIn source. The
+  adapter MUST stop waiting if the job deadline would expire before a throttle lease can be acquired.
 - **FR-015**: The system MUST collect supported recent hiring and business signals from applicable
   careers and public-news sources and retain their source provenance.
 - **FR-016**: A source failure MUST be recorded independently and MUST NOT discard or overwrite data
@@ -746,10 +751,14 @@ All six decisions were approved by the user on 2026-08-10.
   about the sample companies and not a mandate to integrate with every system named in its columns.
 - Enriched fields can be missing, estimated, or unverified; the API preserves absence explicitly
   rather than silently replacing it with fabricated values.
+- Website crawler fallback to a headless browser is permitted when the page looks client-rendered or
+  too sparse for meaningful extraction.
 - External credentials and any required permission to access LinkedIn or other sources will be
   supplied and managed outside version control and logs.
 - A live LLM provider and an approved mock are both acceptable for the MVP because the RFP explicitly
   permits either, provided output validation behavior is identical.
+- Gemini model names are treated as provider-managed runtime configuration and may change when older
+  models are deprecated.
 - Prompt changes apply to INITIAL and SOURCE_RETRY jobs created afterward. Manual AI-only retry reuses
   the relevant job's immutable prompt snapshot and never silently re-analyzes with a newer prompt.
 - Data-retention periods, import size limits, and quantitative response-time targets are not defined

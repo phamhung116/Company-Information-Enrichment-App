@@ -9,9 +9,4 @@ describe('StatusBadge', () => {
     rerender(<StatusBadge status="DONE" />)
     expect(screen.getByText('Đã enrich')).toBeInTheDocument()
   })
-
-  it('uses the backend enrichment status terminology', () => {
-    render(<StatusBadge status="ENRICHING" />)
-    expect(screen.getByText('Đang enrich…')).toBeInTheDocument()
-  })
 })

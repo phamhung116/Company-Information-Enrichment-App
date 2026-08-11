@@ -132,6 +132,7 @@ class CompanyDetail(CompanySummary):
     people: list[ContactResponse]
     signals: list[SignalResponse]
     opportunity_assessment: dict[str, Any] | None
+    canonical_field_states: dict[str, str]
 
 
 class EnrichmentJobResponse(ApiModel):

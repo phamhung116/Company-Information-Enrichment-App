@@ -4,7 +4,7 @@ import { api, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigation'
 import type { Contact } from '../types'
 
-export function ContactPage({ companyId, contactId, onTitleChange }: { companyId: string; contactId: string; onTitleChange?: (title: string) => void }) {
+export function ContactPage({ companyId, contactId }: { companyId: string; contactId: string }) {
   const [contact, setContact] = useState<Contact | null>(null)
   const [error, setError] = useState('')
 
@@ -15,10 +15,10 @@ export function ContactPage({ companyId, contactId, onTitleChange }: { companyId
   useEffect(() => {
     let active = true
     api.contact(companyId, contactId)
-      .then((result) => { if (active) { setContact(result); setError(''); onTitleChange?.(result.name) } })
+      .then((result) => { if (active) { setContact(result); setError('') } })
       .catch((caught) => { if (active) setError(errorMessage(caught)) })
     return () => { active = false }
-  }, [companyId, contactId, onTitleChange])
+  }, [companyId, contactId])
 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />
   if (!contact) return <LoadingState label="Đang tải người liên hệ…" />
@@ -30,15 +30,11 @@ export function ContactPage({ companyId, contactId, onTitleChange }: { companyId
       <section className="card detail-section">
         <div className="field-grid two-columns">
           <ContactField label="LinkedIn" value={contact.linkedinUrl ? <a href={contact.linkedinUrl} target="_blank" rel="noreferrer">Xem hồ sơ</a> : null} />
-          <ContactField label="Email (dự đoán)" value={contact.predictedEmail} />
+          <ContactField label="Email dự đoán" value={contact.predictedEmail} />
+          <ContactField label="Loại email" value={contact.emailKind} />
           <ContactField label="Vai trò ra quyết định" value={contact.decisionMakingRole} />
-          <ContactField label="Nguồn" value={null} />
         </div>
         {contact.predictedEmail && <p className="data-note">Email này là dữ liệu dự đoán; cần xác minh trước khi sử dụng.</p>}
-      </section>
-      <section className="card detail-section contact-approach">
-        <h2>Gợi ý tiếp cận</h2>
-        <p className="empty-inline">Chưa có</p>
       </section>
     </div>
   )

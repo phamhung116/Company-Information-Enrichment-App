@@ -5,11 +5,11 @@ interface FieldItem {
   value: ReactNode
 }
 
-export function FieldGrid({ title, items, columns = 3 }: { title: string; items: FieldItem[]; columns?: 1 | 2 | 3 }) {
+export function FieldGrid({ title, items }: { title: string; items: FieldItem[] }) {
   return (
     <section className="card detail-section">
       <h2>{title}</h2>
-      <div className={`field-grid columns-${columns}`}>
+      <div className="field-grid">
         {items.map((item) => (
           <div className="field-item" key={item.label}>
             <div className="field-label">{item.label}</div>
