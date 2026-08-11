@@ -1,6 +1,5 @@
 import uuid
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppProblem
@@ -12,7 +11,7 @@ from app.companies.identity import (
 )
 from app.companies.schemas import CompanyCreate
 from app.enrichment.jobs import create_initial_job
-from app.models.enums import EnrichmentStatus, JobType
+from app.models.enums import EnrichmentStatus
 from app.models.tables import Company, EnrichmentJob
 
 
@@ -56,42 +55,4 @@ async def create_company(
     session.add(company)
     await session.flush()
     job = await create_initial_job(session, company=company, created_by_user_id=created_by_user_id)
-    return company, job
-
-
-async def start_company_enrichment(
-    session: AsyncSession, *, company_id: uuid.UUID, created_by_user_id: uuid.UUID
-) -> tuple[Company, EnrichmentJob]:
-    company = await session.scalar(
-        select(Company).where(Company.id == company_id).with_for_update()
-    )
-    if company is None:
-        raise AppProblem(404, "COMPANY_NOT_FOUND", "Not found", "Company not found.")
-    if company.enrichment_status != EnrichmentStatus.PENDING:
-        raise AppProblem(
-            409,
-            "ENRICHMENT_INVALID_STATE",
-            "Conflict",
-            "Enrichment can only be started for a pending company.",
-        )
-
-    existing_job = await session.scalar(
-        select(EnrichmentJob).where(
-            EnrichmentJob.company_id == company.id,
-            EnrichmentJob.job_type == JobType.INITIAL,
-        )
-    )
-    if existing_job is not None:
-        raise AppProblem(
-            409,
-            "ENRICHMENT_ALREADY_STARTED",
-            "Conflict",
-            "Initial enrichment has already been started for this company.",
-        )
-
-    job = await create_initial_job(
-        session, company=company, created_by_user_id=created_by_user_id
-    )
-    company.enrichment_status = EnrichmentStatus.ENRICHING
-    await session.flush()
     return company, job

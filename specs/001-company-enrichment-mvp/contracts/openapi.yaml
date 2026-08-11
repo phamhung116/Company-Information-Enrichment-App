@@ -653,11 +653,19 @@ components:
       allOf:
         - $ref: '#/components/schemas/CompanySummary'
         - type: object
-          required: [sourceUrls, sources, people, signals, opportunityAssessment]
+          required: [sourceUrls, sources, people, signals, opportunityAssessment, canonicalFieldStates]
           properties:
             sourceUrls:
               type: array
               items: { type: string, format: uri }
+            canonicalFieldStates:
+              type: object
+              additionalProperties:
+                type: string
+              description: >-
+                Per-field enrichment state. Missing canonical fields are marked PENDING_ENRICHMENT
+                so the UI can render them as "Chưa enrich" while keeping them eligible for future
+                enrichment.
             sources:
               type: array
               items: { $ref: '#/components/schemas/SourceAttempt' }

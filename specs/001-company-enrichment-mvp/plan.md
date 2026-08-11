@@ -27,7 +27,8 @@ The clarified specification controls business behavior. This plan makes only tec
 | Language/API | Python 3.12, FastAPI, Pydantic v2 | small team, explicit validation/OpenAPI, shared models |
 | Persistence | PostgreSQL 16, SQLAlchemy 2 async, Alembic | transactions, JSONB, row locking, durable queue and shared throttling without another service |
 | Worker | Same image/codebase; DB claim loop using `FOR UPDATE SKIP LOCKED` | smallest durable async design; no Redis/Celery operational burden |
-| HTTP/browser | `httpx` plus Playwright fallback | bounded HTTP-first extraction; supports authorized LinkedIn/browser paths behind adapters |
+| HTTP/browser | `httpx` plus Playwright fallback | bounded HTTP-first extraction; website crawl follows internal about/careers/blog/news links, reads structured data where available, and falls back to browser when pages are JS-heavy |
+| LinkedIn | Apify multi-actor pipeline | company profile actor plus posts and employee actors for broader coverage |
 | CSV | Python `csv` streaming with file/row/column limits | sufficient for MVP, deterministic, low dependency overhead |
 | AI | provider-neutral adapter with JSON Schema Draft 2020-12 validation | structured output and replaceable live/mock provider |
 | Auth | opaque DB-backed cookie sessions, Argon2id password hashing | revocable simple session model for one shared workspace |
@@ -120,7 +121,10 @@ CSV preview stores raw/canonical/additional values and classifies every parseabl
 2. Each available source creates an immutable attempt: `WAITING → CRAWLING → COMPLETED | FAILED`; unavailable source addresses become `SKIPPED`.
 3. Each sanitized raw adapter snapshot and normalized snapshot is saved independently. Merge applies
    source precedence and provenance without deleting original or losing evidence; credentials and
-   full raw HTML are excluded.
+   full raw HTML are excluded. Website crawling starts from the home page, expands through sitemap
+   URLs when present, follows same-domain about/careers/contact/blog/news links, reads structured
+   data and page text for supported fields, and can fall back to a browser-rendered pass when HTML
+   is sparse or client-rendered.
 4. At least one `COMPLETED` source enables AI. No completed source makes the job `FAILED`.
 5. AI attempts use `WAITING → RUNNING → COMPLETED | FAILED`; invalid structure/enums/contract fields retry automatically within the configured limit.
 6. `opportunityTypes: []` is valid and does not retry. AI `UNKNOWN` budget is invalid.
@@ -155,7 +159,7 @@ LINKEDIN_MIN_INTERVAL_SECONDS=5
 LINKEDIN_MAX_RETRIES=3
 ```
 
-The coordinator enforces global concurrency and request-start interval. Expiring leases recover crashed workers. A valid 429 `Retry-After` is respected; otherwise bounded backoff applies. Exhaustion fails only LinkedIn. The design avoids Redis solely for this feature and does not claim blocking prevention.
+The coordinator enforces global concurrency and request-start interval. Expiring leases recover crashed workers. A valid 429 `Retry-After` is respected; otherwise bounded backoff applies. The LinkedIn adapter stops waiting if the job deadline would expire before a lease can be acquired. Exhaustion fails only LinkedIn. LinkedIn collection may use multiple Apify actors to gather firmographic, employee, and post-level data. The design avoids Redis solely for this feature and does not claim blocking prevention.
 
 ## AI Output Mapping
 

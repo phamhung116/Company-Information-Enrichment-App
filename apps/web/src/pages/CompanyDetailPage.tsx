@@ -4,15 +4,11 @@ import { FieldGrid } from '../components/FieldGrid'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigation'
-import type { CanonicalCompanyFields, CompanyDetail, OpportunityAssessment, SourceAttempt } from '../types'
+import type { CanonicalCompanyFields, CompanyDetail } from '../types'
 
-const SOURCE_TYPES = ['WEBSITE', 'LINKEDIN', 'CAREERS', 'NEWS'] as const
-
-export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: string; onTitleChange?: (title: string) => void }) {
+export function CompanyDetailPage({ companyId }: { companyId: string }) {
   const [company, setCompany] = useState<CompanyDetail | null>(null)
   const [error, setError] = useState('')
-  const [startingEnrichment, setStartingEnrichment] = useState(false)
-  const [actionError, setActionError] = useState('')
 
   const load = useCallback(async () => {
     setError('')
@@ -22,48 +18,30 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
   useEffect(() => {
     let active = true
     api.company(companyId)
-      .then((result) => { if (active) { setCompany(result); setError(''); onTitleChange?.(result.canonicalFields.name) } })
+      .then((result) => { if (active) { setCompany(result); setError('') } })
       .catch((caught) => { if (active) setError(errorMessage(caught)) })
     return () => { active = false }
-  }, [companyId, onTitleChange])
-
-  async function startEnrichment() {
-    setStartingEnrichment(true)
-    setActionError('')
-    try {
-      await api.startEnrichment(companyId)
-      setCompany((current) => current ? { ...current, enrichmentStatus: 'ENRICHING' } : current)
-    } catch (caught) {
-      setActionError(errorMessage(caught))
-    } finally {
-      setStartingEnrichment(false)
-    }
-  }
+  }, [companyId])
 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />
   if (!company) return <LoadingState label="Đang tải hồ sơ công ty…" />
 
   const fields = company.canonicalFields
   const assessment = company.opportunityAssessment
-  const sources = sourceRows(company.sources, fields)
   return (
     <>
       <button className="back-link" type="button" onClick={() => navigate('/')}>← Danh sách công ty</button>
       <div className="detail-hero">
         <div>
+          <div className="eyebrow"><StatusBadge status={company.enrichmentStatus} /></div>
           <h1>{fields.name}</h1>
           <div className="company-links">
             {fields.website && <ExternalLink href={fields.website}>{shortUrl(fields.website)}</ExternalLink>}
             {fields.linkedin && <ExternalLink href={fields.linkedin}>LinkedIn</ExternalLink>}
           </div>
         </div>
-        {company.enrichmentStatus === 'PENDING' && (
-          <button className="button primary enrich-now" type="button" onClick={() => void startEnrichment()} disabled={startingEnrichment}>
-            {startingEnrichment ? 'Đang bắt đầu…' : 'Enrich ngay'}
-          </button>
-        )}
+        <div className="updated-at">Cập nhật {formatDate(company.updatedAt)}</div>
       </div>
-      {actionError && <p className="inline-error detail-action-error" role="alert">{actionError}</p>}
 
       {assessment && (
         <section className="card opportunity-card">
@@ -79,25 +57,25 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
       )}
 
       <section className="card detail-section">
-        <h2>Nguồn cào dữ liệu</h2>
-        <p className="section-note">Các trang hệ thống crawl để làm giàu thông tin, kèm trạng thái.</p>
-        <div className="source-list">
-          {sources.map((source) => (
-            <div className="source-row" key={source.type}>
-              <strong>{sourceLabel(source.type)}</strong>
-              <div className="source-target">{source.target ? <ExternalLink href={source.target}>{shortUrl(source.target)}</ExternalLink> : <span className="missing-value" aria-label="Chưa có địa chỉ nguồn">—</span>}</div>
-              <StatusBadge status={source.status} />
-              {source.failureReason && <span className="source-error">{source.failureReason}</span>}
-            </div>
-          ))}
-        </div>
+        <h2>Nguồn dữ liệu</h2>
+        <p className="section-note">Nguồn đã được thu thập và trạng thái riêng của từng lần xử lý.</p>
+        {company.sources.length ? (
+          <div className="source-list">
+            {company.sources.map((source) => (
+              <div className="source-row" key={source.id}>
+                <strong>{sourceLabel(source.source)}</strong>
+                <div className="source-target">{source.addressOrIdentifier ? <ExternalLink href={source.addressOrIdentifier}>{shortUrl(source.addressOrIdentifier)}</ExternalLink> : '—'}</div>
+                <StatusBadge status={source.status} />
+                {source.failureReason && <span className="source-error">{source.failureReason}</span>}
+              </div>
+            ))}
+          </div>
+        ) : <p className="empty-inline">Chưa có lần thu thập nguồn nào.</p>}
       </section>
 
-      <FieldGrid title="Liên hệ & mạng xã hội" items={contactAndSocialInfo(fields)} />
-      <FieldGrid title="Quy mô & phân loại" items={scaleAndClassificationInfo(fields)} />
-      <FieldGrid title="Tài chính" items={financialInfo(fields)} />
-      <FieldGrid title="Đánh giá AI" items={aiAssessmentInfo(fields, assessment)} />
-      <FieldGrid title="Bối cảnh (AI tổng hợp)" items={backgroundInfo(assessment)} columns={1} />
+      <FieldGrid title="Thông tin công ty" items={companyInfo(fields)} />
+      <FieldGrid title="Tài chính & quy mô" items={financialInfo(fields)} />
+      <FieldGrid title="Bối cảnh kinh doanh" items={backgroundInfo(fields)} />
 
       <div className="detail-split">
         <section className="card detail-section">
@@ -117,73 +95,37 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
   )
 }
 
-function contactAndSocialInfo(f: CanonicalCompanyFields) {
+function companyInfo(f: CanonicalCompanyFields) {
   return [
+    { label: 'Tên công ty', value: f.name }, { label: 'Ngành', value: f.industry },
     { label: 'Website', value: f.website }, { label: 'LinkedIn', value: f.linkedin },
-    { label: 'Facebook', value: f.facebook }, { label: 'Twitter / X', value: f.twitter },
-    { label: 'Điện thoại', value: f.companyPhone }, { label: 'Địa chỉ', value: f.street },
-    { label: 'Thành phố', value: f.city }, { label: 'Quốc gia', value: f.country },
-    { label: 'Postcode', value: f.postcode },
-  ]
-}
-
-function scaleAndClassificationInfo(f: CanonicalCompanyFields) {
-  return [
-    { label: 'Ngành', value: f.industry }, { label: 'Nhân sự', value: formatNumber(f.employeeCount) },
-    { label: 'Năm thành lập', value: f.foundedYear }, { label: 'SIC codes', value: join(f.sicCodes) },
-    { label: 'NAICS codes', value: join(f.naicsCodes) }, { label: 'Công ty mẹ', value: f.parentCompanyName },
-    { label: 'Từ khoá', value: join(f.keywords) }, { label: 'Công nghệ (phát hiện)', value: join(f.technologies) },
-    { label: 'Điểm bán lẻ', value: formatNumber(f.retailLocations) },
+    { label: 'Facebook', value: f.facebook }, { label: 'Twitter', value: f.twitter },
+    { label: 'Điện thoại', value: f.companyPhone }, { label: 'Năm thành lập', value: f.foundedYear },
+    { label: 'Địa chỉ', value: [f.street, f.city, f.state, f.postcode, f.country].filter(Boolean).join(', ') },
+    { label: 'Công ty mẹ', value: f.parentCompanyName }, { label: 'SIC', value: join(f.sicCodes) },
+    { label: 'NAICS', value: join(f.naicsCodes) }, { label: 'Từ khoá', value: join(f.keywords) },
+    { label: 'Công nghệ', value: join(f.technologies) },
   ]
 }
 
 function financialInfo(f: CanonicalCompanyFields) {
   return [
-    { label: 'Doanh thu năm (USD)', value: formatMoney(f.annualRevenueUsd) }, { label: 'Tổng funding', value: formatMoney(f.totalFunding) },
-    { label: 'Vòng gần nhất', value: f.latestFundingRound }, { label: 'Số tiền vòng gần nhất', value: formatMoney(f.latestFundingAmount) },
-    { label: 'Ngày gọi vốn gần nhất', value: f.lastRaisedAt ? formatDate(f.lastRaisedAt) : null },
+    { label: 'Nhân sự', value: formatNumber(f.employeeCount) }, { label: 'Điểm bán lẻ', value: formatNumber(f.retailLocations) },
+    { label: 'Doanh thu năm', value: formatMoney(f.annualRevenueUsd) }, { label: 'Tổng vốn gọi', value: formatMoney(f.totalFunding) },
+    { label: 'Vòng gọi vốn gần nhất', value: f.latestFundingRound }, { label: 'Số tiền vòng gần nhất', value: formatMoney(f.latestFundingAmount) },
+    { label: 'Ngày gọi vốn gần nhất', value: f.lastRaisedAt ? formatDate(f.lastRaisedAt) : null }, { label: 'Budget signal', value: f.budgetSignal },
   ]
 }
 
-function aiAssessmentInfo(f: CanonicalCompanyFields, assessment: OpportunityAssessment | null) {
+function backgroundInfo(f: CanonicalCompanyFields) {
   return [
-    { label: 'Fit score', value: assessment?.fitScore ?? f.fitScore },
-    { label: 'Giai đoạn', value: assessment?.companyStage ?? f.companyStage },
-    { label: 'Tín hiệu ngân sách', value: assessment?.budgetSignal ?? f.budgetSignal },
-    { label: 'Loại cơ hội', value: join(assessment?.opportunityTypes ?? f.potentialFit) },
-    { label: 'Tech stack (phân loại)', value: join(assessment?.techStack ?? f.techStack) },
-    { label: 'BANT timeline', value: assessment?.bantTimeline ?? f.bantTimeline },
-    { label: 'Bằng chứng ngân sách', value: assessment?.budgetEvidence ?? f.budgetEvidence },
-    { label: 'Ghi chú fit', value: assessment?.fitNote ?? f.fitNote },
+    { label: 'Tóm tắt', value: f.bgSummary }, { label: 'Tổng quan', value: f.bgOverview },
+    { label: 'Mô hình kinh doanh', value: f.bgBusinessModel }, { label: 'Thị trường & tăng trưởng', value: f.bgMarketGrowth },
+    { label: 'Đội ngũ công nghệ', value: f.bgTechTeam }, { label: 'Bối cảnh công nghệ', value: f.bgTechLandscape },
+    { label: 'Pain points', value: f.bgPainPoints }, { label: 'Roadmap', value: f.bgRoadmap },
+    { label: 'Ghi chú fit', value: f.fitNote }, { label: 'BANT timeline', value: f.bantTimeline },
+    { label: 'Bằng chứng ngân sách', value: f.budgetEvidence }, { label: 'Tech stack đánh giá', value: join(f.techStack) },
   ]
-}
-
-function backgroundInfo(assessment: OpportunityAssessment | null) {
-  const background = assessment?.background
-  return [
-    { label: 'Tóm tắt', value: background?.summary },
-    { label: 'Tổng quan', value: background?.overview },
-    { label: 'Mô hình kinh doanh', value: background?.businessModel },
-    { label: 'Thị trường & tăng trưởng', value: background?.marketGrowth },
-    { label: 'Đội ngũ kỹ thuật', value: background?.techTeam },
-    { label: 'Hạ tầng công nghệ', value: background?.techLandscape },
-    { label: 'Pain points', value: background?.painPoints },
-    { label: 'Roadmap', value: background?.roadmap },
-    { label: 'Call brief', value: assessment?.callBrief },
-  ]
-}
-
-function sourceRows(attempts: SourceAttempt[], fields: CanonicalCompanyFields) {
-  return SOURCE_TYPES.map((type) => {
-    const attempt = [...attempts].reverse().find((item) => item.source === type)
-    const fallbackTarget = type === 'WEBSITE' ? fields.website : type === 'LINKEDIN' ? fields.linkedin : null
-    return {
-      type,
-      target: attempt?.addressOrIdentifier || fallbackTarget,
-      status: attempt?.status || 'PENDING',
-      failureReason: attempt?.failureReason || null,
-    }
-  })
 }
 
 function ExternalLink({ href, children }: { href: string; children: string }) {

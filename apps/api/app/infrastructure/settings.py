@@ -20,10 +20,21 @@ class Settings(BaseSettings):
     csv_max_columns: PositiveInt = 200
     worker_poll_interval_seconds: PositiveFloat = 2
     ai_provider: str = "mock"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.6-flash"
     linkedin_enabled: bool = False
     linkedin_max_concurrency: PositiveInt = 1
     linkedin_min_interval_seconds: float = Field(default=5, ge=0)
     linkedin_max_retries: int = Field(default=3, ge=0, le=10)
+    # Apify (LinkedIn scraping via Apify platform)
+    apify_api_token: str = ""
+    apify_actor_id: str = ""
+    apify_posts_actor_id: str = ""
+    apify_employees_actor_id: str = ""
+    apify_poll_interval_seconds: float = Field(default=3.0, ge=0.5)
+    apify_poll_timeout_seconds: float = Field(default=120.0, ge=10.0)
+    website_browser_fallback_enabled: bool = True
+    website_browser_timeout_seconds: PositiveInt = 25
 
     @field_validator("database_url")
     @classmethod
@@ -31,6 +42,14 @@ class Settings(BaseSettings):
         if not value.startswith("postgresql+asyncpg://"):
             raise ValueError("DATABASE_URL must use postgresql+asyncpg")
         return value
+
+    @field_validator("apify_actor_id", "apify_posts_actor_id", "apify_employees_actor_id")
+    @classmethod
+    def normalize_apify_actor_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return cleaned
+        return cleaned.replace("/", "~")
 
 
 @lru_cache

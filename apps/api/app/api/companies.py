@@ -20,9 +20,8 @@ from app.companies.schemas import (
     CompanyDetail,
     CompanyPage,
     ContactResponse,
-    EnrichmentJobResponse,
 )
-from app.companies.service import create_company, start_company_enrichment
+from app.companies.service import create_company
 from app.models.enums import EnrichmentStatus
 
 router = APIRouter(prefix="/companies", tags=["Companies"])
@@ -98,22 +97,6 @@ async def company_detail(
     company_id: uuid.UUID, current_user: CurrentUser, session: DatabaseSession
 ) -> CompanyDetail:
     return await get_company_detail(session, company_id)
-
-
-@router.post(
-    "/{company_id}/enrichment",
-    response_model=EnrichmentJobResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    responses=documented_errors(401, 404, 409, 422, 500, 503),
-)
-async def start_enrichment(
-    company_id: uuid.UUID, current_user: CurrentUser, session: DatabaseSession
-) -> EnrichmentJobResponse:
-    company, job = await start_company_enrichment(
-        session, company_id=company_id, created_by_user_id=current_user.id
-    )
-    await session.commit()
-    return enrichment_job(job, company)
 
 
 @router.get(

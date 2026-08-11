@@ -23,7 +23,6 @@ export function App() {
   const [user, setUser] = useState<User | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
   const [path, setPath] = useState(window.location.pathname)
-  const [entityTitle, setEntityTitle] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -31,7 +30,7 @@ export function App() {
       .then((sessionUser) => { if (active) setUser(sessionUser) })
       .catch(() => { if (active) setUser(null) })
       .finally(() => { if (active) setCheckingSession(false) })
-    const onNavigate = () => { setEntityTitle(null); setPath(window.location.pathname) }
+    const onNavigate = () => setPath(window.location.pathname)
     const onExpired = () => setUser(null)
     window.addEventListener('popstate', onNavigate)
     window.addEventListener('session-expired', onExpired)
@@ -54,12 +53,12 @@ export function App() {
   if (!user) return <AuthPage onAuthenticated={(nextUser) => { setUser(nextUser); navigate('/') }} />
 
   return (
-    <Layout title={resolvedRouteTitle(route, entityTitle)} user={user} onLogout={logout}>
+    <Layout title={routeTitle(route)} user={user} onLogout={logout}>
       {route.name === 'companies' && <CompanyListPage />}
       {route.name === 'create' && <CreateCompanyPage />}
       {route.name === 'import' && <ImportPage />}
-      {route.name === 'company' && <CompanyDetailPage companyId={route.companyId} onTitleChange={setEntityTitle} />}
-      {route.name === 'contact' && <ContactPage companyId={route.companyId} contactId={route.contactId} onTitleChange={setEntityTitle} />}
+      {route.name === 'company' && <CompanyDetailPage companyId={route.companyId} />}
+      {route.name === 'contact' && <ContactPage companyId={route.companyId} contactId={route.contactId} />}
       {route.name === 'not-found' && <NotFound />}
     </Layout>
   )
@@ -77,11 +76,7 @@ function parseRoute(path: string): Route {
 }
 
 function routeTitle(route: Route): string {
-  return ({ companies: 'Danh sách công ty', create: 'Thêm công ty', import: 'Import CSV', company: '', contact: '', 'not-found': 'Không tìm thấy' } as const)[route.name]
-}
-
-function resolvedRouteTitle(route: Route, entityTitle: string | null): string {
-  return entityTitle || routeTitle(route) || 'Đang tải…'
+  return ({ companies: 'Danh sách công ty', create: 'Thêm công ty', import: 'Import CSV', company: 'Hồ sơ công ty', contact: 'Người liên hệ', 'not-found': 'Không tìm thấy' } as const)[route.name]
 }
 
 function NotFound() {
