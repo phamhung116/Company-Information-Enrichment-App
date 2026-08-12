@@ -766,7 +766,9 @@ components:
     OpportunityAssessment:
       type: object
       additionalProperties: false
-      description: Contract-valid AI result; opportunityTypes may be empty and budgetSignal excludes UNKNOWN
+      description: >-
+        Contract-valid prompt-driven AI result. Business judgments come from the captured prompt and
+        evidence; the contract constrains structure rather than defining scoring semantics.
       required: [id, assessmentVersion, analysisAttemptId, fitScore, opportunityTypes, budgetSignal, callBrief]
       properties:
         id: { type: string, format: uuid }
@@ -788,7 +790,10 @@ components:
           type: object
           additionalProperties: false
           properties:
-            summary: { type: [string, 'null'] }
+            summary:
+              type: [string, 'null']
+              maxLength: 500
+              description: Concise synthesis of supported evidence, not a copied source passage
             overview: { type: [string, 'null'] }
             businessModel: { type: [string, 'null'] }
             marketGrowth: { type: [string, 'null'] }

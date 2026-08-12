@@ -11,7 +11,7 @@ Adapters are wired here; real adapters require their env settings to be set.
 import asyncio
 import logging
 
-
+from app.enrichment.analysis import claim_next_manual_ai_attempt, run_manual_ai_retry
 from app.enrichment.orchestrator import AdapterSet, InitialJobOrchestrator
 from app.enrichment.queue import claim_next_job
 from app.infrastructure.db import SessionFactory, close_database, database_is_ready
@@ -90,12 +90,25 @@ async def run() -> None:
                 continue
 
             # Claim one PENDING job.
+            manual_ai_attempt = None
             async with SessionFactory() as session:
                 async with session.begin():
                     claimed = await claim_next_job(session)
+                    if claimed is None:
+                        manual_ai_attempt = await claim_next_manual_ai_attempt(session)
 
-            if claimed is None:
+            if claimed is None and manual_ai_attempt is None:
                 await asyncio.sleep(settings.worker_poll_interval_seconds)
+                continue
+
+            if manual_ai_attempt is not None:
+                try:
+                    await run_manual_ai_retry(manual_ai_attempt)
+                except Exception:
+                    logger.exception(
+                        "worker_manual_ai_retry_error",
+                        extra={"attempt_id": str(manual_ai_attempt.attempt_id)},
+                    )
                 continue
 
             # Dispatch based on job type.

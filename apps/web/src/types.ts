@@ -1,4 +1,13 @@
-export type EnrichmentStatus = 'PENDING' | 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
+export type EnrichmentStatus = 'PENDING' | 'ENRICHING' | 'DONE' | 'FAILED'
+
+export interface PromptConfiguration {
+  id: string
+  version: number
+  content: string
+  active: boolean
+  origin: 'SYSTEM_SEED' | 'USER_EDIT' | 'SYSTEM_RESET_COPY'
+  createdAt: string
+}
 
 export interface User {
   id: string

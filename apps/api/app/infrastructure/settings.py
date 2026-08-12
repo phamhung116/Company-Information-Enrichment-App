@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     csv_max_columns: PositiveInt = 200
     worker_poll_interval_seconds: PositiveFloat = 2
     ai_provider: str = "mock"
+    ai_max_retries: int = Field(default=3, ge=0, le=10)
+    ai_timeout_seconds: PositiveFloat = 120
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.6-flash"
     linkedin_enabled: bool = False
@@ -42,6 +44,14 @@ class Settings(BaseSettings):
         if not value.startswith("postgresql+asyncpg://"):
             raise ValueError("DATABASE_URL must use postgresql+asyncpg")
         return value
+
+    @field_validator("ai_provider")
+    @classmethod
+    def validate_ai_provider(cls, value: str) -> str:
+        provider = value.strip().casefold()
+        if provider not in {"gemini", "mock"}:
+            raise ValueError("AI_PROVIDER must be 'gemini' or 'mock'")
+        return provider
 
     @field_validator("apify_actor_id", "apify_posts_actor_id", "apify_employees_actor_id")
     @classmethod

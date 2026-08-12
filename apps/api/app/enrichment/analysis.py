@@ -10,20 +10,26 @@ See: specs/001-company-enrichment-mvp/data-model.md §opportunity_assessments
 See: specs/001-company-enrichment-mvp/contracts/source-adapters.md §AI
 """
 
+import asyncio
 import hashlib
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select, update
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.fakes import FakeAiAnalysisAdapter
 from app.adapters.protocols import AnalysisRequest
-from app.enrichment.queue import ClaimedJob, finish_job_done, finish_job_failed
+from app.enrichment.queue import (
+    ClaimedJob,
+    finish_job_done,
+    finish_job_failed,
+    resolve_manual_ai_done,
+)
 from app.infrastructure.db import SessionFactory
 from app.infrastructure.settings import get_settings
 from app.models.enums import (
@@ -31,12 +37,14 @@ from app.models.enums import (
     AnalysisStatus,
     AnalysisTrigger,
     DataOrigin,
+    EnrichmentStatus,
     OpportunityType,
     SourceStatus,
 )
 from app.models.tables import (
     AnalysisAttempt,
     Company,
+    EnrichmentJob,
     FieldProvenance,
     JobSourceInput,
     OpportunityAssessment,
@@ -45,40 +53,24 @@ from app.models.tables import (
 
 logger = logging.getLogger("company_enrichment.enrichment.analysis")
 
-_AI_MAX_RETRIES = 3  # 1 initial + 3 automatic retries = 4 max attempts
-_OPPORTUNITY_TYPE_ALIASES = {
-    "staff aug": "STAFF_AUG",
-    "staff augmentation": "STAFF_AUG",
-    "staff augmentation services": "STAFF_AUG",
-    "ai platform": "AI_PLATFORM",
-    "ai platform services": "AI_PLATFORM",
-    "project based": "PROJECT_BASED",
-    "project-based": "PROJECT_BASED",
-    "project work": "PROJECT_BASED",
-    "solution partner": "SOLUTION_PARTNER",
-    "solutions partner": "SOLUTION_PARTNER",
-    "it consulting partnership": "SOLUTION_PARTNER",
-    "it consulting partnerships": "SOLUTION_PARTNER",
-    "it consulting": "SOLUTION_PARTNER",
-    "consulting": "SOLUTION_PARTNER",
-    "consulting partnership": "SOLUTION_PARTNER",
-    "consulting partnerships": "SOLUTION_PARTNER",
-    "digital transformation services": "PROJECT_BASED",
-    "digital transformation": "PROJECT_BASED",
-    "data & ai solutions": "AI_PLATFORM",
-    "data ai solutions": "AI_PLATFORM",
-    "data and ai solutions": "AI_PLATFORM",
-    "data solutions": "AI_PLATFORM",
-    "ai solutions": "AI_PLATFORM",
-}
-_BUDGET_SIGNAL_ALIASES = {
-    "high": "HIGH",
-    "medium": "MEDIUM",
-    "moderate": "MEDIUM",
-    "mid": "MEDIUM",
-    "medium-high": "MEDIUM",
-    "low": "LOW",
-}
+
+class AiConfigurationError(RuntimeError):
+    """Raised when the selected AI provider cannot be initialized."""
+
+
+class ManualAiRetryError(RuntimeError):
+    """Raised when a job is not eligible for a manual AI-only retry."""
+
+
+@dataclass(frozen=True)
+class ClaimedManualAiAttempt:
+    attempt_id: uuid.UUID
+    attempt_number: int
+    job_id: uuid.UUID
+    company_id: uuid.UUID
+    prompt_snapshot: str
+    prompt_version: int
+    created_by_user_id: uuid.UUID | None
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +81,7 @@ _BUDGET_SIGNAL_ALIASES = {
 class BackgroundInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    summary: str | None = Field(None, max_length=5000)
+    summary: str | None = Field(None, max_length=500)
     overview: str | None = Field(None, max_length=5000)
     businessModel: str | None = Field(None, max_length=5000)
     marketGrowth: str | None = Field(None, max_length=5000)
@@ -102,7 +94,7 @@ class BackgroundInfo(BaseModel):
 class OpportunityAnalysisOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    fitScore: int = Field(..., ge=0, le=100)
+    fitScore: int = Field(..., ge=0, le=100, strict=True)
     opportunityTypes: list[OpportunityType]
     budgetSignal: AiBudgetSignal
     companyStage: str | None = Field(None, max_length=200)
@@ -129,50 +121,6 @@ class OpportunityAnalysisOutput(BaseModel):
             if len(item) < 1 or len(item) > 120:
                 raise ValueError("techStack items must be between 1 and 120 characters")
         return val
-
-    @field_validator("opportunityTypes", mode="before")
-    @classmethod
-    def normalize_opportunity_types(cls, val):
-        if not isinstance(val, list):
-            return val
-        normalized = []
-        for item in val:
-            if isinstance(item, str):
-                cleaned = item.strip()
-                if not cleaned:
-                    continue
-                canonical = _OPPORTUNITY_TYPE_ALIASES.get(cleaned.casefold())
-                if canonical is None:
-                    lower = cleaned.casefold()
-                    if "staff" in lower and ("aug" in lower or "augmentation" in lower):
-                        canonical = "STAFF_AUG"
-                    elif "ai" in lower and ("platform" in lower or "solution" in lower):
-                        canonical = "AI_PLATFORM"
-                    elif "consult" in lower:
-                        canonical = "SOLUTION_PARTNER"
-                    elif "transform" in lower or "project" in lower:
-                        canonical = "PROJECT_BASED"
-                    else:
-                        canonical = cleaned
-                normalized.append(canonical)
-            else:
-                normalized.append(item)
-        return normalized
-
-    @field_validator("budgetSignal", mode="before")
-    @classmethod
-    def normalize_budget_signal(cls, val):
-        if isinstance(val, str):
-            cleaned = val.strip()
-            if cleaned:
-                normalized = _BUDGET_SIGNAL_ALIASES.get(cleaned.casefold())
-                if normalized is not None:
-                    return normalized
-                if "unknown" in cleaned.casefold() or "unsure" in cleaned.casefold():
-                    return "MEDIUM"
-                return cleaned
-        return val
-
 
 # ---------------------------------------------------------------------------
 # AI Analysis Orchestrator
@@ -210,38 +158,23 @@ async def run_ai_analysis(
         return
 
     # Build snapshots payload for AnalysisRequest.
-    source_snapshots = [
-        {
-            "source_type": attempt.source_type.value,
-            "request_target": attempt.request_target,
-            "normalized_snapshot": attempt.normalized_snapshot,
-        }
-        for attempt in completed_attempts
-    ]
-
-    # Resolve AI adapter.
-    if settings.ai_provider == "gemini":
-        from app.adapters.gemini import GeminiAnalysisAdapter
-        adapter = GeminiAnalysisAdapter(settings)
-    elif settings.ai_provider == "mock":
-        adapter = FakeAiAnalysisAdapter()
-    else:
-        # Fallback to Fake for validation isolation.
-        adapter = FakeAiAnalysisAdapter()
+    source_snapshots = _source_snapshots(completed_attempts)
 
     input_hash = _compute_input_hash(source_snapshots)
+    first_attempt_number = await _next_attempt_number(claimed.job_id)
 
     # Automatic retry loop.
     last_failure_code = "AI_UNKNOWN_ERROR"
-    last_failure_detail = "AI analysis failed."
-    last_attempt_id: uuid.UUID | None = None
+    last_failure_detail = "AI analysis could not be completed."
 
-    for retry_count in range(_AI_MAX_RETRIES + 1):
-        attempt_number = retry_count + 1
+    for retry_count in range(settings.ai_max_retries + 1):
+        attempt_number = first_attempt_number + retry_count
+        attempt_trigger = (
+            trigger if retry_count == 0 else AnalysisTrigger.AUTOMATIC_RETRY
+        )
         now = datetime.now(tz=UTC)
 
         attempt_id = uuid.uuid4()
-        last_attempt_id = attempt_id
 
         # Step 1: Create AnalysisAttempt in WAITING status.
         async with SessionFactory() as session:
@@ -249,7 +182,7 @@ async def run_ai_analysis(
                 analysis_attempt = AnalysisAttempt(
                     id=attempt_id,
                     job_id=claimed.job_id,
-                    trigger=trigger,
+                    trigger=attempt_trigger,
                     status=AnalysisStatus.WAITING,
                     attempt_number=attempt_number,
                     input_snapshot_hash=input_hash,
@@ -288,60 +221,24 @@ async def run_ai_analysis(
         )
 
         try:
-            raw_output = await adapter.analyze(request)
+            adapter = _build_ai_adapter(settings)
+            async with asyncio.timeout(settings.ai_timeout_seconds):
+                raw_output = await adapter.analyze(request)
             raw_output_serialized = json.dumps(raw_output, sort_keys=True, default=str)
             raw_output_digest = hashlib.sha256(raw_output_serialized.encode()).hexdigest()
 
             # Step 4: Validate structured AI response.
             validated_output = OpportunityAnalysisOutput.model_validate(raw_output)
-            validated_output = _fill_background_fallback(validated_output, source_snapshots)
 
             # Step 5: Successful validation. Create assessment and promote company fields.
             async with SessionFactory() as session:
                 async with session.begin():
-                    # Calculate new version number.
-                    version = await _calculate_next_assessment_version(session, claimed.company_id)
-
-                    bg = validated_output.background
-                    bg_summary = bg.summary if bg else None
-                    bg_overview = bg.overview if bg else None
-                    bg_business_model = bg.businessModel if bg else None
-                    bg_market_growth = bg.marketGrowth if bg else None
-                    bg_tech_team = bg.techTeam if bg else None
-                    bg_tech_landscape = bg.techLandscape if bg else None
-                    bg_pain_points = bg.painPoints if bg else None
-                    bg_roadmap = bg.roadmap if bg else None
-
-                    assessment = OpportunityAssessment(
-                        id=uuid.uuid4(),
+                    assessment = await _create_and_promote_assessment(
+                        session,
                         company_id=claimed.company_id,
                         job_id=claimed.job_id,
-                        analysis_attempt_id=attempt_id,
-                        assessment_version=version,
-                        fit_score=validated_output.fitScore,
-                        opportunity_types=validated_output.opportunityTypes,
-                        budget_signal=validated_output.budgetSignal,
-                        company_stage=validated_output.companyStage,
-                        tech_stack=validated_output.techStack,
-                        bant_timeline=validated_output.bantTimeline,
-                        budget_evidence=validated_output.budgetEvidence,
-                        fit_note=validated_output.fitNote,
-                        call_brief=validated_output.callBrief,
-                        bg_summary=bg_summary,
-                        bg_overview=bg_overview,
-                        bg_business_model=bg_business_model,
-                        bg_market_growth=bg_market_growth,
-                        bg_tech_team=bg_tech_team,
-                        bg_tech_landscape=bg_tech_landscape,
-                        bg_pain_points=bg_pain_points,
-                        bg_roadmap=bg_roadmap,
-                    )
-                    session.add(assessment)
-                    await session.flush()
-
-                    # Atomic promotion of company fields.
-                    await _promote_company_fields(
-                        session, claimed.company_id, assessment, attempt_id
+                        attempt_id=attempt_id,
+                        output=validated_output,
                     )
 
                     # Update attempt to COMPLETED.
@@ -371,23 +268,31 @@ async def run_ai_analysis(
             return
 
         except Exception as exc:
-            # Handle validation errors or adapter exceptions.
+            validation_errors = (
+                _safe_validation_errors(exc) if isinstance(exc, ValidationError) else None
+            )
+            if isinstance(exc, ValidationError):
+                failure_code = "AI_VALIDATION_FAILED"
+                failure_detail = "AI output did not match the structured-output contract."
+            elif isinstance(exc, TimeoutError):
+                failure_code = "AI_TIMEOUT"
+                failure_detail = "AI provider request exceeded the configured timeout."
+            elif isinstance(exc, AiConfigurationError):
+                failure_code = "AI_CONFIGURATION_ERROR"
+                failure_detail = "AI provider is not configured correctly."
+            else:
+                failure_code = "AI_PROVIDER_ERROR"
+                failure_detail = "AI provider request failed."
+
             logger.warning(
                 "ai_attempt_failed",
                 extra={
                     "job_id": str(claimed.job_id),
                     "attempt_id": str(attempt_id),
-                    "error": str(exc),
+                    "failure_code": failure_code,
+                    "exception_type": type(exc).__name__,
                 },
-                exc_info=True,
             )
-
-            validation_errs = None
-            if hasattr(exc, "errors") and callable(exc.errors):
-                validation_errs = exc.errors()
-
-            failure_code = "AI_VALIDATION_FAILED" if validation_errs else "AI_ADAPTER_ERROR"
-            failure_detail = str(validation_errs) if validation_errs else str(exc)
 
             last_failure_code = failure_code
             last_failure_detail = failure_detail
@@ -400,75 +305,247 @@ async def run_ai_analysis(
                         .where(AnalysisAttempt.id == attempt_id)
                         .values(
                             status=AnalysisStatus.FAILED,
-                            validation_errors=validation_errs,
+                            validation_errors=validation_errors,
                             failure_code=failure_code,
                             failure_detail=failure_detail,
                             finished_at=datetime.now(tz=UTC),
                         )
                     )
 
-    # Automatic retries exhausted. Create a fallback assessment from evidence so the
-    # job can still complete and the UI has usable data instead of a hard failure.
+            if isinstance(exc, AiConfigurationError):
+                break
+
+    # Automatic retries exhausted. Invalid output is never promoted or replaced by
+    # fabricated fallback data; successful source snapshots remain intact.
     logger.error(
         "ai_analysis_retries_exhausted",
         extra={"job_id": str(claimed.job_id), "failure_code": last_failure_code},
     )
-    fallback = _build_fallback_assessment(source_snapshots)
-    fallback_serialized = json.dumps(fallback, sort_keys=True, default=str)
-    fallback_digest = hashlib.sha256(fallback_serialized.encode()).hexdigest()
     async with SessionFactory() as session:
         async with session.begin():
-            version = await _calculate_next_assessment_version(session, claimed.company_id)
-            assessment = OpportunityAssessment(
-                id=uuid.uuid4(),
-                company_id=claimed.company_id,
+            await finish_job_failed(
+                session,
                 job_id=claimed.job_id,
-                analysis_attempt_id=last_attempt_id or uuid.uuid4(),
-                assessment_version=version,
-                fit_score=fallback["fit_score"],
-                opportunity_types=fallback["opportunity_types"],
-                budget_signal=fallback["budget_signal"],
-                company_stage=fallback["company_stage"],
-                tech_stack=fallback["tech_stack"],
-                bant_timeline=fallback["bant_timeline"],
-                budget_evidence=fallback["budget_evidence"],
-                fit_note=fallback["fit_note"],
-                call_brief=fallback["call_brief"],
-                bg_summary=fallback["bg_summary"],
-                bg_overview=fallback["bg_overview"],
-                bg_business_model=fallback["bg_business_model"],
-                bg_market_growth=fallback["bg_market_growth"],
-                bg_tech_team=fallback["bg_tech_team"],
-                bg_tech_landscape=fallback["bg_tech_landscape"],
-                bg_pain_points=fallback["bg_pain_points"],
-                bg_roadmap=fallback["bg_roadmap"],
+                company_id=claimed.company_id,
+                failure_code=last_failure_code,
+                failure_detail=last_failure_detail,
             )
-            session.add(assessment)
-            await session.flush()
 
-            await _promote_company_fields(session, claimed.company_id, assessment, assessment.analysis_attempt_id)
-            if last_attempt_id is not None:
+
+async def queue_manual_ai_retry(
+    session: AsyncSession,
+    *,
+    job_id: uuid.UUID,
+    created_by_user_id: uuid.UUID,
+) -> AnalysisAttempt:
+    """Create one durable WAITING AI-only attempt without creating source work."""
+    job = await session.scalar(
+        select(EnrichmentJob).where(EnrichmentJob.id == job_id).with_for_update()
+    )
+    if job is None:
+        raise ManualAiRetryError("JOB_NOT_FOUND")
+    if job.status != EnrichmentStatus.FAILED:
+        raise ManualAiRetryError("JOB_NOT_FAILED")
+
+    completed_attempts = await _load_successful_attempts_for_session(session, job_id)
+    if not completed_attempts:
+        raise ManualAiRetryError("NO_COMPLETED_SOURCE")
+
+    active_attempt = await session.scalar(
+        select(AnalysisAttempt.id).where(
+            AnalysisAttempt.job_id == job_id,
+            AnalysisAttempt.status.in_([AnalysisStatus.WAITING, AnalysisStatus.RUNNING]),
+        )
+    )
+    if active_attempt is not None:
+        raise ManualAiRetryError("AI_RETRY_ACTIVE")
+
+    latest_attempt = await session.scalar(
+        select(AnalysisAttempt)
+        .where(AnalysisAttempt.job_id == job_id)
+        .order_by(AnalysisAttempt.attempt_number.desc())
+        .limit(1)
+    )
+    if latest_attempt is None or latest_attempt.status != AnalysisStatus.FAILED:
+        raise ManualAiRetryError("NO_TERMINAL_AI_FAILURE")
+
+    attempt = AnalysisAttempt(
+        job_id=job.id,
+        trigger=AnalysisTrigger.MANUAL_AI_RETRY,
+        status=AnalysisStatus.WAITING,
+        attempt_number=latest_attempt.attempt_number + 1,
+        input_snapshot_hash=_compute_input_hash(_source_snapshots(completed_attempts)),
+        prompt_version=job.prompt_version,
+        created_by_user_id=created_by_user_id,
+        created_at=datetime.now(tz=UTC),
+    )
+    session.add(attempt)
+    await session.flush()
+    return attempt
+
+
+async def claim_next_manual_ai_attempt(
+    session: AsyncSession,
+) -> ClaimedManualAiAttempt | None:
+    row = await session.execute(
+        select(AnalysisAttempt, EnrichmentJob)
+        .join(EnrichmentJob, EnrichmentJob.id == AnalysisAttempt.job_id)
+        .where(
+            AnalysisAttempt.trigger == AnalysisTrigger.MANUAL_AI_RETRY,
+            AnalysisAttempt.status == AnalysisStatus.WAITING,
+            EnrichmentJob.status == EnrichmentStatus.FAILED,
+        )
+        .order_by(AnalysisAttempt.created_at.asc())
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    result = row.first()
+    if result is None:
+        return None
+
+    attempt, job = result
+    attempt.status = AnalysisStatus.RUNNING
+    attempt.started_at = datetime.now(tz=UTC)
+    await session.flush()
+    return ClaimedManualAiAttempt(
+        attempt_id=attempt.id,
+        attempt_number=attempt.attempt_number,
+        job_id=job.id,
+        company_id=job.company_id,
+        prompt_snapshot=job.prompt_snapshot,
+        prompt_version=job.prompt_version,
+        created_by_user_id=attempt.created_by_user_id,
+    )
+
+
+async def run_manual_ai_retry(claimed: ClaimedManualAiAttempt) -> None:
+    """Execute one queued AI-only attempt using the job's immutable inputs."""
+    completed_attempts = await _load_successful_attempts(claimed.job_id)
+    if not completed_attempts:
+        await _fail_manual_attempt(
+            claimed.attempt_id,
+            failure_code="NO_COMPLETED_SOURCE",
+            failure_detail="No completed source snapshots are available for AI retry.",
+        )
+        return
+
+    source_snapshots = _source_snapshots(completed_attempts)
+    request = AnalysisRequest(
+        attempt_id=claimed.attempt_id,
+        job_id=claimed.job_id,
+        company_id=claimed.company_id,
+        prompt_snapshot=claimed.prompt_snapshot,
+        prompt_version=claimed.prompt_version,
+        source_snapshots=source_snapshots,
+    )
+    settings = get_settings()
+
+    try:
+        adapter = _build_ai_adapter(settings)
+        async with asyncio.timeout(settings.ai_timeout_seconds):
+            raw_output = await adapter.analyze(request)
+        serialized = json.dumps(raw_output, sort_keys=True, default=str)
+        output_digest = hashlib.sha256(serialized.encode()).hexdigest()
+        validated_output = OpportunityAnalysisOutput.model_validate(raw_output)
+
+        async with SessionFactory() as session:
+            async with session.begin():
+                job = await session.scalar(
+                    select(EnrichmentJob)
+                    .where(EnrichmentJob.id == claimed.job_id)
+                    .with_for_update()
+                )
+                if job is None or job.status != EnrichmentStatus.FAILED:
+                    raise ManualAiRetryError("JOB_NOT_FAILED")
+
+                assessment = await _create_and_promote_assessment(
+                    session,
+                    company_id=claimed.company_id,
+                    job_id=claimed.job_id,
+                    attempt_id=claimed.attempt_id,
+                    output=validated_output,
+                )
                 await session.execute(
                     update(AnalysisAttempt)
-                    .where(AnalysisAttempt.id == last_attempt_id)
+                    .where(AnalysisAttempt.id == claimed.attempt_id)
                     .values(
                         status=AnalysisStatus.COMPLETED,
-                        raw_output_digest=fallback_digest,
+                        raw_output_digest=output_digest,
                         assessment_id=assessment.id,
                         finished_at=datetime.now(tz=UTC),
                     )
                 )
-            await finish_job_done(
-                session,
-                job_id=claimed.job_id,
-                company_id=claimed.company_id,
-                active_assessment_id=assessment.id,
-            )
+                resolved = await resolve_manual_ai_done(
+                    session,
+                    job_id=claimed.job_id,
+                    company_id=claimed.company_id,
+                    active_assessment_id=assessment.id,
+                )
+                if not resolved:
+                    raise ManualAiRetryError("JOB_NOT_FAILED")
+    except Exception as exc:
+        if isinstance(exc, ValidationError):
+            code = "AI_VALIDATION_FAILED"
+            detail = "AI output did not match the structured-output contract."
+            validation_errors = _safe_validation_errors(exc)
+        elif isinstance(exc, TimeoutError):
+            code = "AI_TIMEOUT"
+            detail = "AI provider request exceeded the configured timeout."
+            validation_errors = None
+        elif isinstance(exc, AiConfigurationError):
+            code = "AI_CONFIGURATION_ERROR"
+            detail = "AI provider is not configured correctly."
+            validation_errors = None
+        elif isinstance(exc, ManualAiRetryError):
+            code = "AI_RETRY_STATE_CHANGED"
+            detail = "The job is no longer eligible for AI-only retry."
+            validation_errors = None
+        else:
+            code = "AI_PROVIDER_ERROR"
+            detail = "AI provider request failed."
+            validation_errors = None
+        logger.warning(
+            "manual_ai_retry_failed",
+            extra={
+                "job_id": str(claimed.job_id),
+                "attempt_id": str(claimed.attempt_id),
+                "failure_code": code,
+                "exception_type": type(exc).__name__,
+            },
+        )
+        await _fail_manual_attempt(
+            claimed.attempt_id,
+            failure_code=code,
+            failure_detail=detail,
+            validation_errors=validation_errors,
+        )
 
-    logger.warning(
-        "ai_analysis_fallback_completed",
-        extra={"job_id": str(claimed.job_id), "failure_code": last_failure_code},
-    )
+
+async def _fail_manual_attempt(
+    attempt_id: uuid.UUID,
+    *,
+    failure_code: str,
+    failure_detail: str,
+    validation_errors: list[dict[str, str]] | None = None,
+) -> None:
+    async with SessionFactory() as session:
+        async with session.begin():
+            await session.execute(
+                update(AnalysisAttempt)
+                .where(
+                    AnalysisAttempt.id == attempt_id,
+                    AnalysisAttempt.status.in_(
+                        [AnalysisStatus.WAITING, AnalysisStatus.RUNNING]
+                    ),
+                )
+                .values(
+                    status=AnalysisStatus.FAILED,
+                    failure_code=failure_code,
+                    failure_detail=failure_detail,
+                    validation_errors=validation_errors,
+                    finished_at=datetime.now(tz=UTC),
+                )
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -479,16 +556,33 @@ async def run_ai_analysis(
 async def _load_successful_attempts(job_id: uuid.UUID) -> list[SourceAttempt]:
     """Retrieve all successful source attempts linked to this job."""
     async with SessionFactory() as session:
-        stmt = (
-            select(SourceAttempt)
-            .join(JobSourceInput, JobSourceInput.source_attempt_id == SourceAttempt.id)
-            .where(
-                JobSourceInput.job_id == job_id,
-                SourceAttempt.status == SourceStatus.COMPLETED,
-            )
+        return await _load_successful_attempts_for_session(session, job_id)
+
+
+async def _load_successful_attempts_for_session(
+    session: AsyncSession, job_id: uuid.UUID
+) -> list[SourceAttempt]:
+    result = await session.scalars(
+        select(SourceAttempt)
+        .join(JobSourceInput, JobSourceInput.source_attempt_id == SourceAttempt.id)
+        .where(
+            JobSourceInput.job_id == job_id,
+            SourceAttempt.status == SourceStatus.COMPLETED,
         )
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
+        .order_by(SourceAttempt.source_type.asc(), SourceAttempt.attempt_number.asc())
+    )
+    return list(result.all())
+
+
+def _source_snapshots(attempts: list[SourceAttempt]) -> list[dict]:
+    return [
+        {
+            "source_type": attempt.source_type.value,
+            "request_target": attempt.request_target,
+            "normalized_snapshot": attempt.normalized_snapshot,
+        }
+        for attempt in attempts
+    ]
 
 
 def _compute_input_hash(source_snapshots: list[dict]) -> str:
@@ -497,172 +591,78 @@ def _compute_input_hash(source_snapshots: list[dict]) -> str:
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
-def _fill_background_fallback(
+def _build_ai_adapter(settings):
+    if settings.ai_provider == "gemini":
+        from app.adapters.gemini import GeminiAnalysisAdapter
+
+        try:
+            return GeminiAnalysisAdapter(settings)
+        except ValueError as exc:
+            raise AiConfigurationError("Gemini is not configured.") from exc
+    if settings.ai_provider == "mock":
+        return FakeAiAnalysisAdapter()
+    raise AiConfigurationError("Unsupported AI provider.")
+
+
+async def _next_attempt_number(job_id: uuid.UUID) -> int:
+    async with SessionFactory() as session:
+        current = await session.scalar(
+            select(func.max(AnalysisAttempt.attempt_number)).where(
+                AnalysisAttempt.job_id == job_id
+            )
+        )
+    return (current or 0) + 1
+
+
+def _safe_validation_errors(exc: ValidationError) -> list[dict[str, str]]:
+    return [
+        {
+            "path": ".".join(str(part) for part in error["loc"]),
+            "message": error["msg"],
+            "type": error["type"],
+        }
+        for error in exc.errors()
+    ]
+
+
+async def _create_and_promote_assessment(
+    session: AsyncSession,
+    *,
+    company_id: uuid.UUID,
+    job_id: uuid.UUID,
+    attempt_id: uuid.UUID,
     output: OpportunityAnalysisOutput,
-    source_snapshots: list[dict[str, Any]],
-) -> OpportunityAnalysisOutput:
-    """Fill missing background fields from crawled evidence so UI is not empty."""
-    bg = output.background or BackgroundInfo()
-    merged_text = _summarize_source_snapshots(source_snapshots)
-
-    updates = {}
-    if not bg.summary:
-        updates["summary"] = merged_text.get("summary")
-    if not bg.overview:
-        updates["overview"] = merged_text.get("overview")
-    if not bg.businessModel:
-        updates["businessModel"] = merged_text.get("businessModel")
-    if not bg.marketGrowth:
-        updates["marketGrowth"] = merged_text.get("marketGrowth")
-    if not bg.techTeam:
-        updates["techTeam"] = merged_text.get("techTeam")
-    if not bg.techLandscape:
-        updates["techLandscape"] = merged_text.get("techLandscape")
-    if not bg.painPoints:
-        updates["painPoints"] = merged_text.get("painPoints")
-    if not bg.roadmap:
-        updates["roadmap"] = merged_text.get("roadmap")
-
-    if not updates:
-        return output
-
-    return output.model_copy(
-        update={"background": bg.model_copy(update=updates)},
-        deep=True,
+) -> OpportunityAssessment:
+    version = await _calculate_next_assessment_version(session, company_id)
+    background = output.background
+    assessment = OpportunityAssessment(
+        id=uuid.uuid4(),
+        company_id=company_id,
+        job_id=job_id,
+        analysis_attempt_id=attempt_id,
+        assessment_version=version,
+        fit_score=output.fitScore,
+        opportunity_types=output.opportunityTypes,
+        budget_signal=output.budgetSignal,
+        company_stage=output.companyStage,
+        tech_stack=output.techStack,
+        bant_timeline=output.bantTimeline,
+        budget_evidence=output.budgetEvidence,
+        fit_note=output.fitNote,
+        call_brief=output.callBrief,
+        bg_summary=background.summary if background else None,
+        bg_overview=background.overview if background else None,
+        bg_business_model=background.businessModel if background else None,
+        bg_market_growth=background.marketGrowth if background else None,
+        bg_tech_team=background.techTeam if background else None,
+        bg_tech_landscape=background.techLandscape if background else None,
+        bg_pain_points=background.painPoints if background else None,
+        bg_roadmap=background.roadmap if background else None,
     )
-
-
-def _summarize_source_snapshots(source_snapshots: list[dict[str, Any]]) -> dict[str, str | None]:
-    """Create lightweight background text from existing crawl evidence."""
-    source_names = []
-    descriptions = []
-    technologies = []
-    people = []
-    signals = []
-    websites = []
-    industries = []
-    employee_counts = []
-
-    for snapshot in source_snapshots:
-        source_type = snapshot.get("source_type")
-        normalized = snapshot.get("normalized_snapshot") or {}
-        additional = normalized.get("additionalFields") or {}
-        if source_type:
-            source_names.append(str(source_type))
-
-        description = normalized.get("description") or additional.get("shortDescription")
-        if description:
-            descriptions.append(str(description))
-
-        for tech in normalized.get("technologies") or []:
-            technologies.append(str(tech))
-
-        for person in normalized.get("people") or []:
-            if isinstance(person, dict):
-                name = person.get("name")
-                title = person.get("title")
-                if name or title:
-                    people.append(" ".join(part for part in [str(name or ""), str(title or "")] if part))
-
-        for signal in normalized.get("signals") or []:
-            if isinstance(signal, dict):
-                summary = signal.get("summary") or signal.get("content")
-                if summary:
-                    signals.append(str(summary))
-
-        if normalized.get("website"):
-            websites.append(str(normalized["website"]))
-        if normalized.get("industry"):
-            industries.append(str(normalized["industry"]))
-        if normalized.get("employee_count"):
-            employee_counts.append(str(normalized["employee_count"]))
-
-    summary = _first_text(
-        descriptions
-        or signals
-        or technologies
-        or websites
-        or industries
-        or source_names
-    )
-    overview_parts = []
-    if websites:
-        overview_parts.append(f"Sources include {', '.join(dict.fromkeys(websites))}.")
-    if industries:
-        overview_parts.append(f"Industry signals: {', '.join(dict.fromkeys(industries))}.")
-    if employee_counts:
-        overview_parts.append(f"Headcount signals: {', '.join(dict.fromkeys(employee_counts))}.")
-
-    business_model = _first_text(descriptions) or _first_text(industries)
-    market_growth = _first_text(signals) or "Growth-related signals were detected from crawled sources."
-    tech_team = _first_text(people) or "People data is available from LinkedIn employees or company sources."
-    tech_landscape = _first_text(technologies) or "No explicit technology stack was extracted."
-    pain_points = "Potential scaling, hiring, or automation needs inferred from active crawl signals."
-    roadmap = _first_text(signals) or "Recent source activity suggests ongoing product or hiring momentum."
-
-    return {
-        "summary": summary,
-        "overview": " ".join(overview_parts).strip() if overview_parts else summary,
-        "businessModel": business_model,
-        "marketGrowth": market_growth,
-        "techTeam": tech_team,
-        "techLandscape": tech_landscape,
-        "painPoints": pain_points,
-        "roadmap": roadmap,
-    }
-
-
-def _first_text(values: list[str]) -> str | None:
-    for value in values:
-        cleaned = value.strip()
-        if cleaned:
-            return cleaned
-    return None
-
-
-def _build_fallback_assessment(source_snapshots: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build a best-effort assessment when Gemini cannot produce valid output."""
-    merged = _summarize_source_snapshots(source_snapshots)
-    summary = merged.get("summary") or "Crawled evidence suggests an active company with limited AI output."
-    business_model = merged.get("businessModel") or "Business model inferred from crawl evidence."
-    tech_landscape = merged.get("techLandscape") or "Technology stack inferred from crawled sources."
-    call_brief = (
-        "Use crawl evidence to guide outreach. "
-        f"Summary: {summary[:180]}"
-    )
-    return {
-        "fit_score": 55,
-        "opportunity_types": [],
-        "budget_signal": "MEDIUM",
-        "company_stage": None,
-        "tech_stack": _dedupe_list(
-            [tech for snapshot in source_snapshots for tech in (snapshot.get("normalized_snapshot") or {}).get("technologies") or []]
-        ),
-        "bant_timeline": None,
-        "budget_evidence": "Fallback assessment generated because Gemini output was unavailable or invalid.",
-        "fit_note": "Fallback assessment generated from crawl evidence after AI output failed validation.",
-        "call_brief": call_brief,
-        "bg_summary": summary,
-        "bg_overview": merged.get("overview") or summary,
-        "bg_business_model": business_model,
-        "bg_market_growth": merged.get("marketGrowth") or "Growth signals inferred from crawl evidence.",
-        "bg_tech_team": merged.get("techTeam") or "Team details inferred from LinkedIn or source crawl.",
-        "bg_tech_landscape": tech_landscape,
-        "bg_pain_points": merged.get("painPoints") or "Potential scaling, hiring, or automation needs remain open.",
-        "bg_roadmap": merged.get("roadmap") or "No explicit roadmap extracted; using crawl-derived fallback.",
-    }
-
-
-def _dedupe_list(values: list[Any]) -> list[str]:
-    seen: set[str] = set()
-    deduped: list[str] = []
-    for value in values:
-        text = str(value).strip()
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        deduped.append(text)
-    return deduped
+    session.add(assessment)
+    await session.flush()
+    await _promote_company_fields(session, company_id, assessment, attempt_id)
+    return assessment
 
 
 async def _calculate_next_assessment_version(
@@ -714,28 +714,30 @@ async def _promote_company_fields(
     )
 
     # Log provenance for AI-promoted fields.
-    ai_fields = [
-        "fitScore",
-        "opportunityTypes",
-        "budgetSignal",
-        "companyStage",
-        "techStack",
-        "bantTimeline",
-        "budgetEvidence",
-        "fitNote",
-        "callBrief",
-        "bgSummary",
-        "bgOverview",
-        "bgBusinessModel",
-        "bgMarketGrowth",
-        "bgTechTeam",
-        "bgTechLandscape",
-        "bgPainPoints",
-        "bgRoadmap",
-    ]
+    ai_field_values = {
+        "fitScore": assessment.fit_score,
+        "opportunityTypes": assessment.opportunity_types,
+        "budgetSignal": assessment.budget_signal,
+        "companyStage": assessment.company_stage,
+        "techStack": assessment.tech_stack,
+        "bantTimeline": assessment.bant_timeline,
+        "budgetEvidence": assessment.budget_evidence,
+        "fitNote": assessment.fit_note,
+        "callBrief": assessment.call_brief,
+        "bgSummary": assessment.bg_summary,
+        "bgOverview": assessment.bg_overview,
+        "bgBusinessModel": assessment.bg_business_model,
+        "bgMarketGrowth": assessment.bg_market_growth,
+        "bgTechTeam": assessment.bg_tech_team,
+        "bgTechLandscape": assessment.bg_tech_landscape,
+        "bgPainPoints": assessment.bg_pain_points,
+        "bgRoadmap": assessment.bg_roadmap,
+    }
 
     now = datetime.now(tz=UTC)
-    for field in ai_fields:
+    for field, value in ai_field_values.items():
+        if value is None:
+            continue
         provenance = FieldProvenance(
             id=uuid.uuid4(),
             company_id=company_id,

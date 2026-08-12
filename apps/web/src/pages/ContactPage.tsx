@@ -4,21 +4,28 @@ import { api, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigation'
 import type { Contact } from '../types'
 
-export function ContactPage({ companyId, contactId }: { companyId: string; contactId: string }) {
+export function ContactPage({ companyId, contactId, onTitleChange }: { companyId: string; contactId: string; onTitleChange?: (title: string) => void }) {
   const [contact, setContact] = useState<Contact | null>(null)
   const [error, setError] = useState('')
 
+  const acceptContact = useCallback((result: Contact) => {
+    setContact(result)
+    setError('')
+    onTitleChange?.(result.name)
+  }, [onTitleChange])
+
   const load = useCallback(async () => {
     setError('')
-    try { setContact(await api.contact(companyId, contactId)) } catch (caught) { setError(errorMessage(caught)) }
-  }, [companyId, contactId])
+    try { acceptContact(await api.contact(companyId, contactId)) } catch (caught) { setError(errorMessage(caught)) }
+  }, [acceptContact, companyId, contactId])
+
   useEffect(() => {
     let active = true
     api.contact(companyId, contactId)
-      .then((result) => { if (active) { setContact(result); setError('') } })
+      .then((result) => { if (active) acceptContact(result) })
       .catch((caught) => { if (active) setError(errorMessage(caught)) })
     return () => { active = false }
-  }, [companyId, contactId])
+  }, [acceptContact, companyId, contactId])
 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />
   if (!contact) return <LoadingState label="Đang tải người liên hệ…" />
@@ -28,13 +35,17 @@ export function ContactPage({ companyId, contactId }: { companyId: string; conta
       <button className="back-link" type="button" onClick={() => navigate(`/companies/${companyId}`)}>← Hồ sơ công ty</button>
       <div className="contact-hero"><div className="avatar large">{initials(contact.name)}</div><div><h1>{contact.name}</h1><p>{contact.title || 'Chưa có chức danh'}</p></div></div>
       <section className="card detail-section">
-        <div className="field-grid two-columns">
+        <div className="field-grid columns-2">
           <ContactField label="LinkedIn" value={contact.linkedinUrl ? <a href={contact.linkedinUrl} target="_blank" rel="noreferrer">Xem hồ sơ</a> : null} />
-          <ContactField label="Email dự đoán" value={contact.predictedEmail} />
-          <ContactField label="Loại email" value={contact.emailKind} />
+          <ContactField label="Email (dự đoán)" value={contact.predictedEmail} />
           <ContactField label="Vai trò ra quyết định" value={contact.decisionMakingRole} />
+          <ContactField label="Nguồn" value={null} />
         </div>
         {contact.predictedEmail && <p className="data-note">Email này là dữ liệu dự đoán; cần xác minh trước khi sử dụng.</p>}
+      </section>
+      <section className="card detail-section contact-approach">
+        <h2>Gợi ý tiếp cận</h2>
+        <p className="empty-inline">Chưa có</p>
       </section>
     </div>
   )

@@ -11,6 +11,7 @@ import ipaddress
 import json
 import logging
 import socket
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from html import unescape
 from typing import Any
@@ -291,7 +292,11 @@ def _extract_json_ld_fields(soup: BeautifulSoup) -> dict[str, Any]:
             continue
         for item in _iter_json_ld_items(parsed):
             item_type = " ".join(_json_ld_type_names(item)).casefold()
-            if "organization" not in item_type and "corporation" not in item_type and "company" not in item_type:
+            if (
+                "organization" not in item_type
+                and "corporation" not in item_type
+                and "company" not in item_type
+            ):
                 continue
             result = _merge_field_candidates(result, _organization_fields_from_json_ld(item))
     return result
@@ -538,7 +543,8 @@ def _extract_technologies(soup: BeautifulSoup) -> list[str]:
 
 
 def _is_js_heavy(soup: BeautifulSoup, raw_html: bytes) -> bool:
-    if any(marker.casefold() in raw_html.decode(errors="ignore").casefold() for marker in _JS_HEAVY_MARKERS):
+    page_text = raw_html.decode(errors="ignore").casefold()
+    if any(marker.casefold() in page_text for marker in _JS_HEAVY_MARKERS):
         return True
     scripts = len(soup.find_all("script"))
     body_text = soup.get_text(" ", strip=True)
@@ -571,7 +577,8 @@ def _discover_internal_links(soup: BeautifulSoup, *, source_url: str) -> list[st
 
 def anchor_text_matches(anchor: Any) -> bool:
     text = " ".join(anchor.stripped_strings).casefold()
-    return any(hint in text for hint in (*_PAGE_PATH_HINTS, *_ABOUT_PAGE_KEYWORDS, *_CAREERS_PAGE_KEYWORDS))
+    hints = (*_PAGE_PATH_HINTS, *_ABOUT_PAGE_KEYWORDS, *_CAREERS_PAGE_KEYWORDS)
+    return any(hint in text for hint in hints)
 
 
 async def _merge_additional_pages(
@@ -588,7 +595,11 @@ async def _merge_additional_pages(
     candidate_fields = _extract_fields(soup, source_url=str(response.url))
     evidence = _extract_evidence(soup, source_url=str(response.url))
 
-    extra_urls = await _discover_sitemap_links(client, source_url=str(response.url), timeout=timeout)
+    extra_urls = await _discover_sitemap_links(
+        client,
+        source_url=str(response.url),
+        timeout=timeout,
+    )
     extra_urls.extend(_discover_internal_links(soup, source_url=str(response.url)))
 
     for extra_url in _dedupe_urls(extra_urls):
@@ -631,12 +642,14 @@ async def _discover_sitemap_links(
             continue
 
         try:
-            soup = BeautifulSoup(response.content[:_MAX_RESPONSE_BYTES], "xml")
-        except Exception:
+            root = ET.fromstring(response.content[:_MAX_RESPONSE_BYTES])
+        except ET.ParseError:
             continue
 
-        for loc in soup.find_all("loc"):
-            value = str(loc.get_text(strip=True)).strip()
+        for element in root.iter():
+            if element.tag.rsplit("}", 1)[-1].casefold() != "loc":
+                continue
+            value = (element.text or "").strip()
             if not value:
                 continue
             absolute = urljoin(source_url, value)
@@ -673,12 +686,19 @@ def _merge_field_candidates(base: dict[str, Any], extra: dict[str, Any]) -> dict
         if current in (None, "", [], {}):
             merged[key] = value
             continue
-        if key in {"keywords", "technologies"} and isinstance(current, list) and isinstance(value, list):
+        if (
+            key in {"keywords", "technologies"}
+            and isinstance(current, list)
+            and isinstance(value, list)
+        ):
             merged[key] = list(dict.fromkeys([*current, *value]))
     return merged
 
 
-async def _browser_fallback(source_url: str, timeout: float) -> tuple[dict[str, Any], dict[str, Any]] | None:
+async def _browser_fallback(
+    source_url: str,
+    timeout: float,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
     settings = get_settings()
     if not settings.website_browser_fallback_enabled:
         return None
@@ -696,11 +716,17 @@ async def _browser_fallback(source_url: str, timeout: float) -> tuple[dict[str, 
             html = await page.content()
             await browser.close()
     except Exception as exc:
-        logger.warning("website_browser_fallback_failed", extra={"url": source_url, "error": str(exc)})
+        logger.warning(
+            "website_browser_fallback_failed",
+            extra={"url": source_url, "error": str(exc)},
+        )
         return None
 
     soup = BeautifulSoup(html, "html.parser")
-    return _extract_fields(soup, source_url=source_url), _extract_evidence(soup, source_url=source_url)
+    return (
+        _extract_fields(soup, source_url=source_url),
+        _extract_evidence(soup, source_url=source_url),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -806,11 +832,12 @@ class HttpWebsiteAdapter:
             event_hooks={"response": [_on_redirect]},
         ) as client:
             try:
-                candidate_fields, evidence, primary_html, primary_soup = await _merge_additional_pages(
-                    client,
-                    source_url=url,
-                    timeout=timeout,
-                )
+                (
+                    candidate_fields,
+                    evidence,
+                    primary_html,
+                    primary_soup,
+                ) = await _merge_additional_pages(client, source_url=url, timeout=timeout)
             except httpx.TimeoutException:
                 logger.info("website_timeout", extra={"url": url})
                 return failed_result(

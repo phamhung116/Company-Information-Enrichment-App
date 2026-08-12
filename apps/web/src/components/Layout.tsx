@@ -21,6 +21,9 @@ export function Layout({ children, title, user, onLogout }: LayoutProps) {
           <button className="nav-link" type="button" onClick={() => navigate('/')}>
             Công ty
           </button>
+          <button className="nav-link" type="button" onClick={() => navigate('/settings')}>
+            Cài đặt
+          </button>
           <span className="nav-user" title={user.email}>{user.email}</span>
           <button className="nav-link" type="button" onClick={() => void onLogout()}>
             Đăng xuất

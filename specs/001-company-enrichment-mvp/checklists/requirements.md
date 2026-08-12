@@ -39,5 +39,8 @@
 - Validation iteration 4 completed after the 2026-08-10 post-analysis decisions: immutable source
   retry jobs, AI-only attempts, empty opportunity arrays, budget provenance, prompt Foundation,
   shared LinkedIn throttling, status terminology, and complete HTTP/background error mapping.
+- Validation iteration 5 completed after the 2026-08-12 clarification that AI business judgments are
+  prompt-driven, schema validation is structural rather than a hidden scoring policy, and synthesized
+  background summaries are concise and evidence-based.
 - AC-023/AC-024 are backend-only and have no frontend or generic-UI dependency.
 - All checklist items pass; the specification is ready for consistency analysis.

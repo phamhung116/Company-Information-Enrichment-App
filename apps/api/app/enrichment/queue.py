@@ -76,6 +76,14 @@ async def claim_next_job(session: AsyncSession) -> ClaimedJob | None:
     # Transition PENDING → ENRICHING.
     job.status = EnrichmentStatus.ENRICHING
     job.started_at = now
+    await session.execute(
+        update(Company)
+        .where(
+            Company.id == job.company_id,
+            Company.active_assessment_id.is_(None),
+        )
+        .values(enrichment_status=EnrichmentStatus.ENRICHING)
+    )
     await session.flush()
 
     logger.info(

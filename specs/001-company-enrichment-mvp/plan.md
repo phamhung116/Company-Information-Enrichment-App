@@ -30,7 +30,7 @@ The clarified specification controls business behavior. This plan makes only tec
 | HTTP/browser | `httpx` plus Playwright fallback | bounded HTTP-first extraction; website crawl follows internal about/careers/blog/news links, reads structured data where available, and falls back to browser when pages are JS-heavy |
 | LinkedIn | Apify multi-actor pipeline | company profile actor plus posts and employee actors for broader coverage |
 | CSV | Python `csv` streaming with file/row/column limits | sufficient for MVP, deterministic, low dependency overhead |
-| AI | provider-neutral adapter with JSON Schema Draft 2020-12 validation | structured output and replaceable live/mock provider |
+| AI | provider-neutral, prompt-driven adapter with JSON Schema Draft 2020-12 validation | captured prompt controls business judgment; schema controls structure without hidden scoring logic |
 | Auth | opaque DB-backed cookie sessions, Argon2id password hashing | revocable simple session model for one shared workspace |
 | Tests | pytest, pytest-asyncio, httpx ASGI client, deterministic fake adapters | every AC automated without relying on unstable live providers |
 | Packaging | Docker Compose: `api`, `worker`, `db` | complete reproducible backend MVP |
@@ -126,9 +126,13 @@ CSV preview stores raw/canonical/additional values and classifies every parseabl
    data and page text for supported fields, and can fall back to a browser-rendered pass when HTML
    is sparse or client-rendered.
 4. At least one `COMPLETED` source enables AI. No completed source makes the job `FAILED`.
-5. AI attempts use `WAITING → RUNNING → COMPLETED | FAILED`; invalid structure/enums/contract fields retry automatically within the configured limit.
+5. AI attempts use `WAITING → RUNNING → COMPLETED | FAILED`; the captured prompt and evidence control
+   every assessment/context value, while invalid structure/enums/contract fields retry automatically
+   within the configured limit. The application does not calculate or substitute fixed conclusions.
 6. `opportunityTypes: []` is valid and does not retry. AI `UNKNOWN` budget is invalid.
-7. A valid AI attempt atomically creates/promotes an immutable assessment and canonical projection.
+7. A valid AI attempt atomically creates/promotes the provider result as an immutable assessment and
+   canonical projection. Background content is evidence synthesis rather than copied source text;
+   `background.summary` is capped at 500 characters.
 8. An INITIAL job becomes `DONE` when at least one source is `COMPLETED` and AI output is valid, even
    if optional sources are `FAILED`. The only no-new-AI DONE case is a source-retry child with
    `NO_CHANGE` and a still-valid baseline assessment. Source success is never called DONE.

@@ -82,10 +82,16 @@ This document records technical decisions only. Approved behavior remains in `sp
 
 ## R13: Structured Opportunity Adapter and Explicit Mapping
 
-**Decision**: provider-neutral AI adapter requests JSON and validates the versioned Draft 2020-12 schema. `opportunityTypes` is required, unique, may be empty, and if non-empty uses exactly four enums. Empty means no suitable opportunity and never causes retry.  
-**Why**: approved business semantics and deterministic persistence.  
+**Decision**: provider-neutral AI adapter sends the immutable captured business prompt and evidence,
+requests JSON, and validates the versioned Draft 2020-12 schema. The prompt and evidence are the sole
+sources of assessment semantics; schema validation cannot introduce hidden scoring rules or fixed
+conclusions. `opportunityTypes` is required, unique, may be empty, and if non-empty uses exactly four
+enums. Empty means no suitable opportunity and never causes retry. Synthesized background content
+must distill evidence, with `background.summary` limited to 500 characters.
+**Why**: approved prompt-controlled business judgment with deterministic, safe persistence.
 **Mapping**: `data-model.md` explicitly maps every output field, all `bg*`, provenance, analysis attempt, and assessment version.  
-**Rejected**: `minItems: 1`, `NO_FIT`, free-form opportunity strings, inferred field mapping.
+**Rejected**: `minItems: 1`, `NO_FIT`, free-form opportunity strings, inferred field mapping,
+application-defined scoring weights, fixed conclusions, and copied long source passages.
 
 ## R14: Prompt Infrastructure Is Foundation
 
