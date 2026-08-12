@@ -88,12 +88,15 @@ Every implementation task has an owner, estimate, and explicit dependencies. `[P
 ## Phase 8: Integration, Security, Acceptance, and Demo (7h)
 
 - [ ] T057 [Owner: Shared] [Est: 1h] [Deps: T022, T024, T039, T046, T052, T055] Validate final `contracts/openapi.yaml`, implement/test common problem responses including `/health/ready`, 500/503 applicability, and background-status error boundary covering AC-006, AC-018, AC-029 in `apps/api/tests/contract/test_openapi_errors.py`.
-- [ ] T058 [P] [Owner: Developer A] [Est: 0.5h] [Deps: T048, T053, T057] Verify every AC-001–AC-043 appears in `traceability.md` and maps to at least one implementation task and automated test target, covering AC-033.
+- [ ] T058 [P] [Owner: Developer A] [Est: 0.5h] [Deps: T048, T053, T057, T066] Verify every AC-001–AC-044 appears in `traceability.md` and maps to at least one implementation task and automated test target, covering AC-033.
 - [ ] T059 [P] [Owner: Developer B] [Est: 0.5h] [Deps: T010, T032, T036] Add automated secret/log-redaction scans and captured API/worker/build/test log assertions covering AC-031 in `apps/api/tests/contract/test_sensitive_data.py`.
 - [ ] T060 [Owner: Shared] [Est: 1.5h] [Deps: T014, T057, T059] Complete Compose boot/readiness/migration/seed/worker health integration and documented commands covering AC-032 in `docker-compose.yml`, `.env.example`, and `quickstart.md`.
 - [ ] T061 [P] [Owner: Developer A] [Est: 0.5h] [Deps: T057, T060] Update backend README/runbook with fake-default and controlled real-adapter commands, status terminology, retries, and external prerequisites.
 - [ ] T062 [Owner: Shared] [Est: 1.5h] [Deps: T058, T059, T060, T061] Run full acceptance/contract/integration suite, Docker Compose walkthrough, feature-freeze regression, bug triage, and demo preparation; block release on any unmapped/failing AC.
 - [ ] T063 [Owner: Developer B] [Est: 1.5h] [Deps: T031, T032, T059] Complete final SSRF/redirect, cookie/session, dependency-unavailable, and controlled real-adapter security tests; record provider-access blocker if Day-1 prerequisite remains unavailable.
+- [x] T064 [Owner: Developer A] [Est: 2h] [Deps: T008, T024] Implement authenticated atomic single/bulk company deletion, associated-history cleanup, missing-record handling, and active-enrichment conflict protection in `apps/api/app/companies/deletion.py` and `apps/api/app/api/companies.py`.
+- [x] T065 [Owner: Developer B] [Est: 2h] [Deps: T064] Implement current-page/multi-company selection, delete action, explicit confirmation/cancellation dialog, error handling, and responsive presentation in `apps/web/src/pages/CompanyListPage.tsx`.
+- [x] T066 [Owner: Shared] [Est: 1h] [Deps: T064, T065] Add backend atomic-deletion and active-job tests, frontend confirmation/cancellation tests, and update the OpenAPI contract and traceability for AC-044.
 
 ## Dependencies and Execution Order
 

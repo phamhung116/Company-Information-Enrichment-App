@@ -131,6 +131,31 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [Companies]
+      summary: Delete selected companies after client-side confirmation
+      description: >-
+        Deletes the selected companies and their associated enrichment history atomically.
+        The operation is rejected without partial deletion if an identifier is missing or a
+        selected company has a PENDING or ENRICHING job.
+      operationId: deleteCompanies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyBulkDelete' }
+      responses:
+        '200':
+          description: All selected companies were deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyBulkDeleteResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags: [Companies]
       summary: Create a company and queue enrichment automatically
@@ -643,6 +668,29 @@ components:
         name: { type: string, minLength: 1, maxLength: 500 }
         website: { type: [string, 'null'], format: uri }
         linkedin: { type: [string, 'null'], format: uri }
+    CompanyBulkDelete:
+      type: object
+      additionalProperties: false
+      required: [companyIds]
+      properties:
+        companyIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    CompanyBulkDeleteResult:
+      type: object
+      additionalProperties: false
+      required: [deletedCount, deletedCompanyIds]
+      properties:
+        deletedCount: { type: integer, minimum: 1, maximum: 100 }
+        deletedCompanyIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items: { type: string, format: uuid }
     CompanyCreated:
       type: object
       required: [company, enrichmentJob]

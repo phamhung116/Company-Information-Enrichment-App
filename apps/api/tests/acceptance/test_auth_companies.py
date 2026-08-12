@@ -1,4 +1,9 @@
 from httpx import AsyncClient
+from sqlalchemy import update
+
+from app.infrastructure.db import SessionFactory
+from app.models.enums import EnrichmentStatus
+from app.models.tables import Company, EnrichmentJob
 
 
 async def test_registration_session_logout_and_protection(client: AsyncClient) -> None:
@@ -56,3 +61,62 @@ async def test_create_list_detail_and_duplicate_conflict(
     assert duplicate.status_code == 409
     assert duplicate.json()["existingCompanyId"] == company_id
     assert duplicate.json()["duplicateMatchedBy"] == "websiteDomain"
+
+
+async def test_bulk_delete_companies_and_their_enrichment_history(
+    authenticated_client: AsyncClient,
+) -> None:
+    company_ids: list[str] = []
+    for name in ("Delete Alpha", "Delete Beta"):
+        created = await authenticated_client.post(
+            "/api/v1/companies",
+            json={"name": name, "website": f"https://{name.lower().replace(' ', '-')}.example"},
+        )
+        assert created.status_code == 201
+        company_ids.append(created.json()["company"]["id"])
+
+    async with SessionFactory() as session:
+        await session.execute(
+            update(EnrichmentJob)
+            .where(EnrichmentJob.company_id.in_(company_ids))
+            .values(status=EnrichmentStatus.FAILED)
+        )
+        await session.execute(
+            update(Company)
+            .where(Company.id.in_(company_ids))
+            .values(enrichment_status=EnrichmentStatus.FAILED)
+        )
+        await session.commit()
+
+    deleted = await authenticated_client.request(
+        "DELETE", "/api/v1/companies", json={"companyIds": company_ids}
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json() == {
+        "deletedCount": 2,
+        "deletedCompanyIds": company_ids,
+    }
+
+    listed = await authenticated_client.get("/api/v1/companies")
+    assert listed.json()["totalItems"] == 0
+    for company_id in company_ids:
+        detail = await authenticated_client.get(f"/api/v1/companies/{company_id}")
+        assert detail.status_code == 404
+
+
+async def test_bulk_delete_is_atomic_and_rejects_active_enrichment(
+    authenticated_client: AsyncClient,
+) -> None:
+    created = await authenticated_client.post(
+        "/api/v1/companies",
+        json={"name": "Active Company", "website": "https://active.example"},
+    )
+    company_id = created.json()["company"]["id"]
+
+    deleted = await authenticated_client.request(
+        "DELETE", "/api/v1/companies", json={"companyIds": [company_id]}
+    )
+    assert deleted.status_code == 409
+    assert deleted.json()["code"] == "COMPANY_ENRICHMENT_ACTIVE"
+    assert deleted.json()["activeCompanyIds"] == [company_id]
+    assert (await authenticated_client.get(f"/api/v1/companies/{company_id}")).status_code == 200

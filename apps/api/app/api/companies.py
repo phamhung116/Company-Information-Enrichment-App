@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.dependencies import CurrentUser, DatabaseSession
 from app.api.errors import AppProblem, documented_errors
+from app.companies.deletion import delete_companies
 from app.companies.identity import (
     find_duplicate,
     normalize_company_name,
@@ -15,6 +16,8 @@ from app.companies.identity import (
 from app.companies.projections import company_summary, enrichment_job
 from app.companies.queries import get_company_detail, get_contact, list_companies
 from app.companies.schemas import (
+    CompanyBulkDelete,
+    CompanyBulkDeleteResult,
     CompanyCreate,
     CompanyCreated,
     CompanyDetail,
@@ -42,6 +45,23 @@ async def companies(
         page_size=page_size,
         search=search,
         enrichment_status=enrichment_status,
+    )
+
+
+@router.delete(
+    "",
+    response_model=CompanyBulkDeleteResult,
+    responses=documented_errors(401, 404, 409, 422, 500, 503),
+)
+async def remove_companies(
+    payload: CompanyBulkDelete,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+) -> CompanyBulkDeleteResult:
+    deleted_ids = await delete_companies(session, company_ids=payload.company_ids)
+    await session.commit()
+    return CompanyBulkDeleteResult(
+        deleted_count=len(deleted_ids), deleted_company_ids=deleted_ids
     )
 
 
