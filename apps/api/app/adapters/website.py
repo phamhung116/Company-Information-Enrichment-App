@@ -53,6 +53,11 @@ _PAGE_PATH_HINTS = (
     "press",
     "hiring",
     "open-roles",
+    "investor",
+    "investors",
+    "financial",
+    "finance",
+    "ir",
 )
 _IGNORED_PATH_HINTS = (
     "privacy",
@@ -89,6 +94,10 @@ _PAGE_PRIORITY_RULES: tuple[tuple[str, int], ...] = (
     ("locations", 85),
     ("team", 75),
     ("leadership", 75),
+    ("investor", 160),
+    ("investors", 160),
+    ("financial", 160),
+    ("finance", 160),
 )
 _JS_HEAVY_MARKERS = ("__NEXT_DATA__", "__NUXT__", "data-reactroot", "window.__INITIAL_STATE__")
 _TECH_KEYWORDS = (
@@ -611,7 +620,7 @@ def _discover_internal_links(soup: BeautifulSoup, *, source_url: str) -> list[st
         parsed = urlsplit(absolute)
         if parsed.scheme not in {"http", "https"}:
             continue
-        if parsed.hostname and parsed.hostname.casefold() != base_host.casefold():
+        if not _is_same_domain_or_subdomain(parsed.hostname or "", base_host):
             continue
         path = (parsed.path or "").casefold()
         if any(hint in path for hint in _PAGE_PATH_HINTS):
@@ -629,11 +638,19 @@ def anchor_text_matches(anchor: Any) -> bool:
     return any(hint in text for hint in hints)
 
 
+def _is_same_domain_or_subdomain(target_host: str, base_host: str) -> bool:
+    t_host = target_host.casefold().removeprefix("www.")
+    b_host = base_host.casefold().removeprefix("www.")
+    return t_host == b_host or t_host.endswith("." + b_host)
+
+
 def _score_candidate_url(url: str, *, base_host: str) -> int:
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"}:
         return 0
-    if (parsed.hostname or "").casefold() != base_host:
+    
+    hostname = (parsed.hostname or "").casefold()
+    if not _is_same_domain_or_subdomain(hostname, base_host):
         return 0
 
     path = (parsed.path or "/").casefold().strip("/")
@@ -643,6 +660,11 @@ def _score_candidate_url(url: str, *, base_host: str) -> int:
         return 0
 
     score = 10
+    
+    t_host = hostname.removeprefix("www.")
+    if any(t_host.startswith(token + ".") for token in ("ir", "investor", "investors", "finance", "financial")):
+        score = max(score, 160)
+        
     for hint, weight in _PAGE_PRIORITY_RULES:
         if hint in path:
             score = max(score, weight)
@@ -751,7 +773,7 @@ async def _discover_sitemap_links(
             parsed_extra = urlsplit(absolute)
             if parsed_extra.scheme not in {"http", "https"}:
                 continue
-            if (parsed_extra.hostname or "").casefold() != (parsed.hostname or "").casefold():
+            if not _is_same_domain_or_subdomain(parsed_extra.hostname or "", parsed.hostname or ""):
                 continue
             if absolute not in collected:
                 collected.append(absolute)
@@ -990,7 +1012,14 @@ class HttpWebsiteAdapter:
         from app.services.financial_extractor import extract_financial_data
         financials = await extract_financial_data(aggregated_text)
         if financials:
-            valid_financials = {k: v for k, v in financials.items() if v is not None}
+            key_mapping = {
+                "annualRevenueUsd": "annual_revenue_usd",
+                "totalFunding": "total_funding",
+                "latestFundingRound": "latest_funding_round",
+                "latestFundingAmount": "latest_funding_amount",
+                "lastRaisedAt": "last_raised_at",
+            }
+            valid_financials = {key_mapping.get(k, k): v for k, v in financials.items() if v is not None}
             candidate_fields.update(valid_financials)
 
         return succeeded_result(

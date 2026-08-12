@@ -66,6 +66,11 @@ _FIELD_PRECEDENCE: dict[str, list[SourceType]] = {
     "naics_codes": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "parent_company_name": [SourceType.LINKEDIN, SourceType.WEBSITE],
     "retail_locations": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "annual_revenue_usd": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "total_funding": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "latest_funding_round": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "latest_funding_amount": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "last_raised_at": [SourceType.WEBSITE, SourceType.LINKEDIN],
 }
 
 # Maps normalized_snapshot keys → Company column names (when they differ)
@@ -102,6 +107,11 @@ _CANONICAL_COLUMNS: frozenset[str] = frozenset(
         "technologies",
         "parent_company_name",
         "retail_locations",
+        "annual_revenue_usd",
+        "total_funding",
+        "latest_funding_round",
+        "latest_funding_amount",
+        "last_raised_at",
     }
 )
 
