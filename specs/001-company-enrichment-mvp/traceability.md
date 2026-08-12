@@ -51,6 +51,7 @@
 | AC-041 | retry fail/no-change retention | T037, T040, T050 | T026/T048 `test_retry_failure_or_no_change_retains_projection` | Complete |
 | AC-042 | global LinkedIn throttle/429/isolation | T018, T032, T035 | T029 `test_shared_throttle_429_exhaustion_isolation` | Complete |
 | AC-043 | imported vs AI budget origin | T036, T043, T050 | T027/T041/T042 `test_budget_origin_and_unknown_boundary` | Complete |
+| AC-044 | bulk-delete OpenAPI/company lifecycle | T064–T066 | T066 `test_bulk_delete_companies_and_their_enrichment_history`, `test_bulk_delete_is_atomic_and_rejects_active_enrichment`, CompanyListPage confirmation/cancellation tests | Complete |
 
 For AC-023 and AC-024: **Covered by backend contract and round-trip tests; frontend rendering is explicitly outside the MVP scope.** There is no generic UI dependency or unresolved UI status.
 
@@ -106,6 +107,7 @@ For AC-023 and AC-024: **Covered by backend contract and round-trip tests; front
 | Adapters/source precedence | FR-012–FR-016, FR-033 | T011, T018, T028–T035 |
 | AI/prompt/mapping | FR-018–FR-020, FR-024 | T016–T017, T027, T036, T053–T056 |
 | Detail/contact | FR-021–FR-023 | T048–T052 |
+| Confirmed company deletion | FR-034 | T064–T066 |
 | Errors/security/Compose/testing | FR-026–FR-030 | T057–T063 |
 
 ## Dependency Audit

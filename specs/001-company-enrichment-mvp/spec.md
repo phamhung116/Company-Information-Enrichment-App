@@ -92,6 +92,12 @@ containing summary fields and enrichment states without using any enrichment sou
    authenticated user retrieves the company list, **Then** each result includes company name,
    website when available, industry when available, employee count when available, overall
    enrichment status, and fit score when available.
+6. **AC-044 / FR-034** — **Given** an authenticated user has selected one or more companies whose
+   enrichment jobs are not pending or running, **When** the user chooses delete and confirms the
+   confirmation dialog, **Then** all selected companies and their associated enrichment data are
+   deleted together and unselected companies remain unchanged. Cancelling the dialog deletes
+   nothing. If any selected company has pending or running enrichment, the deletion is rejected and
+   none of the selected companies is deleted.
 
 ---
 
@@ -524,6 +530,12 @@ company seeds into traceable company intelligence and a structured assessment of
   synthesized-context fields. A non-preferred source MAY fill an owned field only when the preferred
   source has no value. The system MUST retain provenance for every contributing source regardless of
   which value becomes canonical.
+- **FR-034**: An authenticated user MUST be able to select one or more companies from the company
+  list and request their deletion. The system MUST require an explicit confirmation or cancellation
+  choice before deletion. Confirmation MUST atomically delete the selected company records and their
+  associated enrichment data without changing unselected companies. Cancellation MUST preserve all
+  data. A group containing a company with pending or running enrichment MUST be rejected without
+  partially deleting the group.
 
 ### Approved Enrichment State Model
 
@@ -601,6 +613,7 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
 | FR-031 | AC-008, AC-022, AC-038, AC-040, AC-041 |
 | FR-032 | AC-034 |
 | FR-033 | AC-036, AC-040 |
+| FR-034 | AC-044 |
 
 ### Key Entities *(include if feature involves data)*
 
@@ -682,7 +695,8 @@ authorize or require Apollo API integration.
   algorithm is specified here.
 - **CF-006 — Company update/delete**: The RFP's weekly schedule mentions company CRUD, but its mandatory
   feature table defines list and add only, and manual field editing is explicitly non-mandatory. The
-  MVP excludes company edit/delete until separately specified.
+  The approved 2026-08-12 decision adds confirmed single/bulk company deletion while company editing
+  remains outside the MVP.
 - **CF-007 — Prototype-only behavior**: The prototype shows a generated outreach suggestion, uses
   local-only prompt persistence, guesses decision role from titles, and accepts arbitrary login data.
   These simulations are not backend business rules. Only RFP-supported contact fields, real
@@ -705,8 +719,8 @@ authorize or require Apollo API integration.
 - A mobile application, Company Detail frontend, Additional Information UI, and delivery of the
   frontend prototype.
 - Manual editing of individual enriched company fields.
-- Company update/delete operations beyond the explicitly required prompt configuration and
-  enrichment retry.
+- Company editing. Company deletion is limited to the explicitly confirmed single/bulk workflow in
+  FR-034 and AC-044.
 - Apollo synchronization and Apollo account-management behavior. CSV-defined Apollo fields remain
   imported generic storage/response data but do not require live Apollo integration.
 - Prototype-only outreach-generation behavior not required by the RFP.

@@ -42,5 +42,7 @@
 - Validation iteration 5 completed after the 2026-08-12 clarification that AI business judgments are
   prompt-driven, schema validation is structural rather than a hidden scoring policy, and synthesized
   background summaries are concise and evidence-based.
+- Validation iteration 6 completed after the approved 2026-08-12 company deletion workflow added
+  atomic single/bulk deletion, explicit confirmation/cancellation, and active-enrichment protection.
 - AC-023/AC-024 are backend-only and have no frontend or generic-UI dependency.
 - All checklist items pass; the specification is ready for consistency analysis.

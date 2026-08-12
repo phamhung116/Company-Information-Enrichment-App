@@ -13,6 +13,10 @@ export function CompanyListPage() {
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
   const [error, setError] = useState('')
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   const load = useCallback(async () => {
     setError('')
@@ -33,9 +37,47 @@ export function CompanyListPage() {
 
   function submitSearch(event: FormEvent) {
     event.preventDefault()
+    setSelectedIds(new Set())
     setPage(1)
     setSearch(searchInput.trim())
   }
+
+  function toggleCompany(companyId: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(companyId)) next.delete(companyId)
+      else next.add(companyId)
+      return next
+    })
+  }
+
+  function toggleCurrentPage() {
+    if (!data) return
+    const currentPageIds = data.items.map((company) => company.id)
+    const allSelected = currentPageIds.every((companyId) => selectedIds.has(companyId))
+    setSelectedIds(allSelected ? new Set() : new Set(currentPageIds))
+  }
+
+  async function confirmDelete() {
+    const ids = [...selectedIds]
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await api.deleteCompanies(ids)
+      setConfirmingDelete(false)
+      setSelectedIds(new Set())
+      if (data && data.items.every((company) => ids.includes(company.id)) && page > 1) setPage((value) => value - 1)
+      else await load()
+    } catch (caught) {
+      setDeleteError(errorMessage(caught))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const currentPageIds = data?.items.map((company) => company.id) ?? []
+  const allCurrentPageSelected = currentPageIds.length > 0
+    && currentPageIds.every((companyId) => selectedIds.has(companyId))
 
   return (
     <>
@@ -58,7 +100,7 @@ export function CompanyListPage() {
         </form>
         <label className="filter-label">
           <span className="sr-only">Lọc trạng thái</span>
-          <select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value) }}>
+          <select value={status} onChange={(event) => { setSelectedIds(new Set()); setPage(1); setStatus(event.target.value) }}>
             <option value="">Tất cả trạng thái</option>
             <option value="PENDING">Pending</option>
             <option value="DONE">Done</option>
@@ -66,6 +108,13 @@ export function CompanyListPage() {
           </select>
         </label>
       </div>
+
+      {selectedIds.size > 0 && (
+        <div className="selection-toolbar" role="status">
+          <span>Đã chọn {selectedIds.size} công ty</span>
+          <button className="button danger" type="button" onClick={() => { setDeleteError(''); setConfirmingDelete(true) }}>Xóa</button>
+        </div>
+      )}
 
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : !data ? <LoadingState /> : data.items.length === 0 ? (
         <div className="card empty-state">
@@ -76,14 +125,17 @@ export function CompanyListPage() {
       ) : (
         <div className="card company-table-wrap">
           <table className="company-table">
-            <thead><tr><th>Công ty</th><th>Ngành</th><th>Nhân sự</th><th>Trạng thái</th><th className="align-right">Fit score</th></tr></thead>
+            <thead><tr><th className="selection-cell"><input type="checkbox" aria-label="Chọn tất cả công ty trên trang" checked={allCurrentPageSelected} onChange={toggleCurrentPage} /></th><th>Công ty</th><th className="industry-cell">Ngành</th><th>Nhân sự</th><th>Trạng thái</th><th className="align-right">Fit score</th></tr></thead>
             <tbody>
               {data.items.map((company) => {
                 const fields = company.canonicalFields
                 return (
-                  <tr key={company.id} tabIndex={0} onClick={() => navigate(`/companies/${company.id}`)} onKeyDown={(event) => { if (event.key === 'Enter') navigate(`/companies/${company.id}`) }}>
-                    <td><strong>{fields.name}</strong><span>{shortUrl(fields.website)}</span></td>
-                    <td data-label="Ngành">{fields.industry || '—'}</td>
+                  <tr key={company.id} className={selectedIds.has(company.id) ? 'selected' : ''} tabIndex={0} onClick={() => navigate(`/companies/${company.id}`)} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) navigate(`/companies/${company.id}`) }}>
+                    <td className="selection-cell" data-label="Chọn" onClick={(event) => event.stopPropagation()}>
+                      <input type="checkbox" aria-label={`Chọn ${fields.name}`} checked={selectedIds.has(company.id)} onChange={() => toggleCompany(company.id)} />
+                    </td>
+                    <td className="company-identity"><strong>{fields.name}</strong><span>{shortUrl(fields.website)}</span></td>
+                    <td className="industry-cell" data-label="Ngành">{fields.industry || '—'}</td>
                     <td data-label="Nhân sự">{fields.employeeCount?.toLocaleString('vi-VN') || '—'}</td>
                     <td data-label="Trạng thái"><StatusBadge status={company.enrichmentStatus} /></td>
                     <td data-label="Fit score" className={`align-right fit-score${isHighFitScore(fields.fitScore) ? ' high-fit' : ''}`}>{fields.fitScore ?? '—'}</td>
@@ -99,6 +151,20 @@ export function CompanyListPage() {
               <button className="button secondary" type="button" disabled={page >= data.totalPages} onClick={() => setPage((value) => value + 1)}>Sau</button>
             </div>
           )}
+        </div>
+      )}
+
+      {confirmingDelete && (
+        <div className="modal-backdrop" role="presentation" onKeyDown={(event) => { if (event.key === 'Escape' && !deleting) setConfirmingDelete(false) }} onMouseDown={(event) => { if (event.target === event.currentTarget && !deleting) setConfirmingDelete(false) }}>
+          <div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-company-title" aria-describedby="delete-company-description">
+            <h2 id="delete-company-title">Xóa công ty?</h2>
+            <p id="delete-company-description">Bạn có chắc muốn xóa {selectedIds.size} công ty đã chọn? Dữ liệu enrichment liên quan cũng sẽ bị xóa và không thể khôi phục.</p>
+            {deleteError && <div className="inline-error" role="alert">{deleteError}</div>}
+            <div className="confirm-actions">
+              <button className="button secondary" type="button" autoFocus disabled={deleting} onClick={() => setConfirmingDelete(false)}>Hủy</button>
+              <button className="button danger" type="button" disabled={deleting} onClick={() => void confirmDelete()}>{deleting ? 'Đang xóa...' : 'Xác nhận'}</button>
+            </div>
+          </div>
         </div>
       )}
     </>

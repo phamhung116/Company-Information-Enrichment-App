@@ -35,6 +35,22 @@ class CompanyCreate(ApiModel):
         return value
 
 
+class CompanyBulkDelete(ApiModel):
+    company_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+    @field_validator("company_ids")
+    @classmethod
+    def company_ids_must_be_unique(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("companyIds must not contain duplicates")
+        return value
+
+
+class CompanyBulkDeleteResult(ApiModel):
+    deleted_count: int
+    deleted_company_ids: list[uuid.UUID]
+
+
 class CanonicalCompanyFields(ApiModel):
     name: str
     website: str | None

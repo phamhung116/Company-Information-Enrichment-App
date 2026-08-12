@@ -11,9 +11,10 @@ Implemented foundation scope:
 - duplicate detection by website domain, LinkedIn company URL, then company name
 - persisted CSV preview, confirm, cancel, duplicate reporting, and generic additional-field round trip
 
-Company update/delete is intentionally not exposed because the approved MVP specification lists it
-as out of scope and does not define how either operation affects immutable enrichment/import history.
-The worker container is wired but does not consume jobs until the enrichment implementation phase.
+Company editing remains out of scope. Authenticated users can delete one or more selected companies
+after explicit confirmation; the operation also removes associated enrichment history atomically
+and rejects a selection containing pending or running enrichment. The worker consumes queued
+enrichment jobs and invokes the configured source and AI adapters.
 
 ## Run
 

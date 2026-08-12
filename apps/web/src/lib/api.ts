@@ -65,6 +65,10 @@ export const api = {
     return request<CompanyPage>(`/companies?${query}`)
   },
   company: (id: string) => request<CompanyDetail>(`/companies/${id}`),
+  deleteCompanies: (companyIds: string[]) => request<{ deletedCount: number; deletedCompanyIds: string[] }>('/companies', {
+    method: 'DELETE',
+    body: JSON.stringify({ companyIds }),
+  }),
   startEnrichment: (id: string) => request<unknown>(`/companies/${id}/enrichment`, { method: 'POST' }),
   contact: (companyId: string, contactId: string) =>
     request<Contact>(`/companies/${companyId}/contacts/${contactId}`),
