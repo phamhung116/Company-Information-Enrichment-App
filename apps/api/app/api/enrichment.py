@@ -4,7 +4,7 @@ Provides:
   - POST /companies/{companyId}/enrichment (startEnrichment)
   - GET /enrichment-jobs/{jobId} (getEnrichmentJob)
   - POST /enrichment-jobs/{jobId}/source-retries (retryFailedSources - stub)
-  - POST /enrichment-jobs/{jobId}/ai-retries (retryAi - stub)
+  - POST /enrichment-jobs/{jobId}/ai-retries (retryAi)
 
 See: specs/001-company-enrichment-mvp/contracts/openapi.yaml
 """
@@ -17,7 +17,12 @@ from sqlalchemy import select
 
 from app.api.dependencies import CurrentUser, DatabaseSession
 from app.api.errors import AppProblem, documented_errors
-from app.companies.schemas import EnrichmentJobResponse, SourceAttemptResponse
+from app.companies.schemas import (
+    AnalysisAttemptResponse,
+    EnrichmentJobResponse,
+    SourceAttemptResponse,
+)
+from app.enrichment.analysis import ManualAiRetryError, queue_manual_ai_retry
 from app.enrichment.jobs import create_initial_job
 from app.models.enums import EnrichmentStatus
 from app.models.tables import (
@@ -37,7 +42,7 @@ router = APIRouter(tags=["Enrichment"])
 
 
 class SourceRetryRequest(BaseModel):
-    sources: list[str] = Field(..., min_items=1)
+    sources: list[str] = Field(..., min_length=1)
     reason: str | None = Field(None, max_length=1000)
 
 
@@ -134,6 +139,22 @@ async def project_enrichment_job(
     )
 
 
+def project_analysis_attempt(attempt: AnalysisAttempt) -> AnalysisAttemptResponse:
+    return AnalysisAttemptResponse(
+        id=attempt.id,
+        job_id=attempt.job_id,
+        trigger=attempt.trigger.value,
+        status=attempt.status.value,
+        attempt_number=attempt.attempt_number,
+        prompt_version=attempt.prompt_version,
+        failure_code=attempt.failure_code,
+        failure_reason=attempt.failure_detail,
+        assessment_id=attempt.assessment_id,
+        created_at=attempt.created_at,
+        finished_at=attempt.finished_at,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -161,10 +182,7 @@ async def start_enrichment(
         EnrichmentJob.status.in_([EnrichmentStatus.PENDING, EnrichmentStatus.ENRICHING]),
     )
     active_job = await session.scalar(stmt)
-    if active_job is not None or company.enrichment_status in [
-        EnrichmentStatus.PENDING,
-        EnrichmentStatus.ENRICHING,
-    ]:
+    if active_job is not None:
         raise AppProblem(
             409,
             "ENRICHMENT_ACTIVE",
@@ -222,20 +240,40 @@ async def retry_failed_sources(
 
 @router.post(
     "/enrichment-jobs/{job_id}/ai-retries",
-    response_model=EnrichmentJobResponse,
+    response_model=AnalysisAttemptResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses=documented_errors(401, 404, 409, 422, 500, 503),
 )
 async def retry_ai(
     job_id: uuid.UUID,
-    payload: AiRetryRequest,
     current_user: CurrentUser,
     session: DatabaseSession,
-) -> EnrichmentJobResponse:
-    """Retry AI analysis using saved snapshots (stub)."""
-    raise AppProblem(
-        503,
-        "RETRIES_NOT_IMPLEMENTED",
-        "Service Unavailable",
-        "AI-only retries endpoint (T038) is not yet implemented.",
-    )
+    payload: AiRetryRequest | None = None,
+) -> AnalysisAttemptResponse:
+    """Queue AI analysis using saved snapshots and the job's prompt snapshot."""
+    _ = payload
+    try:
+        attempt = await queue_manual_ai_retry(
+            session,
+            job_id=job_id,
+            created_by_user_id=current_user.id,
+        )
+        await session.commit()
+    except ManualAiRetryError as exc:
+        await session.rollback()
+        reason = str(exc)
+        if reason == "JOB_NOT_FOUND":
+            raise AppProblem(404, "JOB_NOT_FOUND", "Not Found", "Job not found.") from None
+        details = {
+            "JOB_NOT_FAILED": "The job is not in FAILED state.",
+            "NO_COMPLETED_SOURCE": "The job has no completed source snapshots.",
+            "NO_TERMINAL_AI_FAILURE": "The job has no terminal AI failure to retry.",
+            "AI_RETRY_ACTIVE": "An AI-only retry is already pending or running.",
+        }
+        raise AppProblem(
+            409,
+            reason,
+            "Conflict",
+            details.get(reason, "The job is not eligible for AI-only retry."),
+        ) from None
+    return project_analysis_attempt(attempt)

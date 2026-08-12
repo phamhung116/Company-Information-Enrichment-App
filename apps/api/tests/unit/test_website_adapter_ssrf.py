@@ -1,8 +1,8 @@
 """Unit tests for SSRF validation in the website adapter."""
 
 import uuid
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -16,7 +16,7 @@ def _make_request(target: str) -> SourceRequest:
         company_id=uuid.uuid4(),
         source_type=None,  # type: ignore[arg-type]
         target=target,
-        deadline=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        deadline=datetime(2099, 1, 1, tzinfo=UTC),
     )
 
 
@@ -46,7 +46,6 @@ def _make_request(target: str) -> SourceRequest:
 )
 def test_ssrf_blocked_private_and_loopback(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Private, loopback, and link-local addresses must be rejected."""
-    import ipaddress
     import socket
 
     # Mock DNS resolution so no real DNS query is made in tests.
@@ -200,7 +199,7 @@ async def test_collect_extracts_fields_from_html(monkeypatch: pytest.MonkeyPatch
     mock_response.content = html_content
     mock_response.headers = {"content-type": "text/html; charset=utf-8"}
     mock_response.url = httpx.URL("https://example.com/")
-    mock_response.raise_for_status = AsyncMock(return_value=None)
+    mock_response.raise_for_status = MagicMock(return_value=None)
 
     with patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()

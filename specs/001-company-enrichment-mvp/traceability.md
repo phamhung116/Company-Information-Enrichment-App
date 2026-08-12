@@ -22,7 +22,7 @@
 | AC-012 | Website adapter contract | T031, T034–T035 | T025 `test_website_supported_data` | Complete |
 | AC-013 | LinkedIn adapter/throttle | T018, T032, T035 | T029 `test_linkedin_normalizes_and_throttles` | Complete |
 | AC-014 | careers/news adapters | T033–T035 | T025 `test_best_effort_signals` | Complete |
-| AC-015 | AI schema/mapping/prompt | T036 | T027 `test_empty_and_allowed_opportunity_types` | Complete |
+| AC-015 | Prompt-driven AI schema/mapping and concise synthesis | T036 | T027 `test_gemini_adapter_requests_structured_json`, `test_prompt_driven_provider_values_round_trip_without_substitution`, `test_synthesized_summary_contract_is_concise` | Complete |
 | AC-016 | schema gate/automatic attempts | T036 | T027 `test_invalid_ai_output_retries_never_promotes` | Complete |
 | AC-017 | CompanyDetail partial shape | T040, T050 | T048 `test_partial_company_detail_shape` | Complete |
 | AC-018 | CSV parser + 400/422 | T043–T044, T057 | T041/T057 `test_bad_csv_or_headers_rejected` | Complete |

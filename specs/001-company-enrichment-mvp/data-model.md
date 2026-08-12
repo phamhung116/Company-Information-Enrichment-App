@@ -257,10 +257,14 @@ Assessments are immutable. `companies.active_assessment_id` is promoted atomical
 | `budget_signal` | `HIGH | MEDIUM | LOW`; `UNKNOWN` prohibited for AI |
 | `company_stage`, `tech_stack`, `bant_timeline`, `budget_evidence`, `fit_note` | structured assessment fields |
 | `call_brief` | structured AI call brief |
-| `bg_summary`, `bg_overview`, `bg_business_model`, `bg_market_growth`, `bg_tech_team`, `bg_tech_landscape`, `bg_pain_points`, `bg_roadmap` | mapped background values |
+| `bg_summary`, `bg_overview`, `bg_business_model`, `bg_market_growth`, `bg_tech_team`, `bg_tech_landscape`, `bg_pain_points`, `bg_roadmap` | mapped prompt-driven background values; AI `bg_summary` is a synthesized maximum-500-character summary |
 | `created_at` | timestamp |
 
 ### AI output-to-storage/API mapping
+
+Every value in this mapping is copied from validated provider output produced from the captured
+prompt and source evidence. Mapping and schema validation do not calculate scores or substitute
+application-defined assessment/context values. Unsupported optional fields remain null.
 
 | Structured output | Assessment storage | Promoted company/API field | Provenance |
 |---|---|---|---|

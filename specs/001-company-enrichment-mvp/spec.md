@@ -46,6 +46,19 @@ project constitution, prototype flows, and reference CSV in that priority order.
 - A successfully completed source uses `COMPLETED`; `DONE` is reserved for a successfully completed
   overall enrichment job.
 
+### Session 2026-08-12 — Prompt-Driven AI Decisions
+
+- The captured opportunity prompt and collected evidence are the sole sources of business judgment
+  for every AI-assessment and synthesized-context value. The application MUST NOT impose hidden
+  scoring weights, fixed opportunity conclusions, fixed budget conclusions, or substitute assessment
+  text that is not directed by that prompt and evidence.
+- The structured-output contract governs only field presence, data types, allowed enum values,
+  uniqueness, and safe length limits. These validation constraints do not define how the AI reaches
+  its business assessment.
+- AI-generated background fields MUST synthesize and distill the available evidence rather than copy
+  long source passages. `background.summary` MUST be concise and MUST NOT exceed 500 characters;
+  optional fields unsupported by the prompt or evidence remain null rather than being invented.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Access the Internal Company Workspace (Priority: P1)
@@ -132,11 +145,14 @@ work is active, and inspect the final or partial company record.
 9. **AC-014 / FR-015** — **Given** accessible careers or public-news content containing a recent
    business or hiring signal, **When** the applicable source succeeds, **Then** the signal is stored
    with its type, date when known, content, verification state when known, and source provenance.
-10. **AC-015 / FR-018, FR-019** — **Given** eligible enriched company data and an active opportunity
-    prompt, **When** opportunity analysis succeeds, **Then** the saved validated result contains a
-    fit score from 0 through 100, a required unique `opportunityTypes` array that may be empty and, if
-    non-empty, contains only approved values, a HIGH/MEDIUM/LOW budget signal, and a call brief; an
-    empty opportunity array is valid and does not trigger retry.
+10. **AC-015 / FR-018, FR-019** — **Given** eligible enriched company data and a captured opportunity
+    prompt, **When** opportunity analysis succeeds, **Then** every saved AI-assessment and
+    synthesized-context value is the validated provider result derived from that prompt and the
+    collected evidence rather than an application-defined scoring or conclusion rule; the result
+    contains a fit score from 0 through 100, a required unique `opportunityTypes` array that may be
+    empty and, if non-empty, contains only approved values, a HIGH/MEDIUM/LOW budget signal, and a
+    call brief; background content is synthesized rather than copied, `background.summary` is no
+    longer than 500 characters, and an empty opportunity array is valid and does not trigger retry.
 11. **AC-016 / FR-018, FR-020** — **Given** AI output that is not valid JSON, violates its declared
     structure, has an out-of-range fit score, contains duplicate or unsupported opportunity types, or
     contains another unsupported required value, **When** it is validated, **Then** it is not saved as
@@ -436,14 +452,21 @@ company seeds into traceable company intelligence and a structured assessment of
   job's captured prompt snapshot.
   After enrichment reaches the analysis point defined by the approved completion policy, the system
   MUST submit enriched company context and that captured prompt for opportunity analysis, require
-  structured JSON output, and validate it before saving or downstream use.
+  structured JSON output, and validate it before saving or downstream use. The captured prompt and
+  collected evidence MUST be the sole sources of semantic business judgment for all AI-assessment
+  and synthesized-context fields. The application MUST NOT calculate or substitute fixed fit scores,
+  opportunity selections, budget conclusions, assessment text, or synthesized context. Schema and
+  validation rules MAY constrain only the output shape, supported enum vocabulary, uniqueness, and
+  safe lengths.
 - **FR-019**: A valid opportunity assessment MUST contain a fit score from 0 through 100, a required
   `opportunityTypes` array, a budget signal of `HIGH`, `MEDIUM`, or `LOW`, and a call brief. The array
   MAY be empty to mean no suitable opportunity and an empty array MUST NOT trigger retry. If non-empty,
   values MUST be unique and limited to `STAFF_AUG`, `AI_PLATFORM`, `PROJECT_BASED`, and
   `SOLUTION_PARTNER`; `NO_FIT`, duplicates, and any unsupported value are invalid. Imported company
   data MAY store budget signal `UNKNOWN`, but AI output MUST NOT produce `UNKNOWN`, and origin plus
-  provenance MUST distinguish imported from AI-generated values.
+  provenance MUST distinguish imported from AI-generated values. AI-generated background values MUST
+  distill supported evidence rather than copy long source content; `background.summary` MUST NOT
+  exceed 500 characters, and unsupported optional values MUST remain null rather than be fabricated.
 - **FR-020**: Malformed or schema-invalid AI output MUST NOT be saved as valid enrichment data and
   MUST be recorded as a distinct immutable AI attempt failure without deleting successful source
   results or replacing a previously valid assessment.
@@ -687,8 +710,9 @@ authorize or require Apollo API integration.
 - Apollo synchronization and Apollo account-management behavior. CSV-defined Apollo fields remain
   imported generic storage/response data but do not require live Apollo integration.
 - Prototype-only outreach-generation behavior not required by the RFP.
-- Any source, scoring rule, merge behavior, or workflow not supported by the sources or the approved
-  Q1–Q6 decisions.
+- Any source, scoring rule, merge behavior, or workflow not supported by the sources or approved
+  decisions. In particular, the application does not define hidden scoring weights or fixed AI
+  conclusions outside the captured opportunity prompt.
 
 ### Resolved Business Decisions
 
@@ -709,8 +733,12 @@ authorize or require Apollo API integration.
    structured AI output may not.
 6. **Q6 — Backend-only additional CSV fields**: Known and unknown additional headers, including
    corrected `apolloLists`, are preserved and returned generically without frontend requirements.
+7. **Q7 — Prompt-driven AI semantics**: The captured prompt and collected evidence determine all
+   AI assessment/context content. The application enforces only the structured contract, preserves
+   provider output without substituting fixed conclusions, and bounds synthesized summaries to keep
+   them concise.
 
-All six decisions were approved by the user on 2026-08-10.
+Q1–Q6 were approved by the user on 2026-08-10. Q7 was approved on 2026-08-12.
 
 ## Success Criteria *(mandatory)*
 

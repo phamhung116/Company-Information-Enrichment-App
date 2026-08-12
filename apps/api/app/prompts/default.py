@@ -1,47 +1,12 @@
-SYSTEM_DEFAULT_PROMPT = """Analyze the supplied company evidence for HiLab sales opportunities.
-Return only JSON matching the configured opportunity-analysis schema. Do not invent facts that are
-not supported by the supplied evidence.
-
-Use only these exact opportunityTypes values when returning non-empty arrays:
-- STAFF_AUG
-- AI_PLATFORM
-- PROJECT_BASED
-- SOLUTION_PARTNER
-
-Use only these exact budgetSignal values:
-- HIGH
-- MEDIUM
-- LOW
-
-Do not output free-text synonyms such as "Moderate", "Consulting Partnership", or "Digital
-Transformation Services" for those fields."""
-
-SYSTEM_DEFAULT_PROMPT += """
-
-Expected JSON shape:
-{
-  "fitScore": 0-100 integer,
-  "opportunityTypes": ["STAFF_AUG" | "AI_PLATFORM" | "PROJECT_BASED" | "SOLUTION_PARTNER", ...],
-  "budgetSignal": "HIGH" | "MEDIUM" | "LOW",
-  "companyStage": string|null,
-  "techStack": [string, ...],
-  "bantTimeline": string|null,
-  "budgetEvidence": string|null,
-  "fitNote": string|null,
-  "callBrief": string,
-  "background": {
-    "summary": string|null,
-    "overview": string|null,
-    "businessModel": string|null,
-    "marketGrowth": string|null,
-    "techTeam": string|null,
-    "techLandscape": string|null,
-    "painPoints": string|null,
-    "roadmap": string|null
-  }
-}
-
-Always include a background object with these keys:
-summary, overview, businessModel, marketGrowth, techTeam, techLandscape, painPoints, roadmap.
-If a subfield is not clearly supported, use a concise null value instead of omitting the background
-object entirely."""
+SYSTEM_DEFAULT_PROMPT = (
+    "Bạn là chuyên gia phát triển kinh doanh của HiLab (dịch vụ: staff augmentation, "
+    "phát triển AI platform, dự án outsourcing trọn gói).\n\n"
+    "Dựa trên toàn bộ dữ liệu đã enrich của công ty (ngành, quy mô, funding, "
+    "tech stack, tin tuyển dụng, tín hiệu gần đây):\n"
+    "1. Chấm fit score 0-100 theo tiêu chí: quy mô 20-500 nhân sự, có đội ngũ "
+    "engineering, có ngân sách (funding/doanh thu), đang mở rộng.\n"
+    "2. Xác định loại cơ hội phù hợp: STAFF_AUG, AI_PLATFORM, PROJECT_BASED, "
+    "SOLUTION_PARTNER.\n"
+    "3. Đánh giá tín hiệu ngân sách: HIGH / MEDIUM / LOW.\n"
+    "4. Viết call brief ngắn gọn: nên tiếp cận thế nào, chào dịch vụ gì, với ai."
+)

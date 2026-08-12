@@ -108,6 +108,20 @@ class SourceAttemptResponse(ApiModel):
     observed_at: datetime | None
 
 
+class AnalysisAttemptResponse(ApiModel):
+    id: uuid.UUID
+    job_id: uuid.UUID
+    trigger: str
+    status: str
+    attempt_number: int
+    prompt_version: int
+    failure_code: str | None
+    failure_reason: str | None
+    assessment_id: uuid.UUID | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
 class ContactResponse(ApiModel):
     id: uuid.UUID
     name: str

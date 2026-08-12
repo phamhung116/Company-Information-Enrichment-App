@@ -5,6 +5,7 @@ import type {
   CompanySummary,
   Contact,
   ImportPreview,
+  PromptConfiguration,
   User,
 } from '../types'
 
@@ -64,6 +65,7 @@ export const api = {
     return request<CompanyPage>(`/companies?${query}`)
   },
   company: (id: string) => request<CompanyDetail>(`/companies/${id}`),
+  startEnrichment: (id: string) => request<unknown>(`/companies/${id}/enrichment`, { method: 'POST' }),
   contact: (companyId: string, contactId: string) =>
     request<Contact>(`/companies/${companyId}/contacts/${contactId}`),
   createCompany: (payload: { name: string; website?: string; linkedin?: string }) =>
@@ -79,6 +81,14 @@ export const api = {
   getImport: (id: string) => request<ImportPreview>(`/imports/${id}`),
   confirmImport: (id: string) => request<ImportPreview>(`/imports/${id}/confirm`, { method: 'POST' }),
   cancelImport: (id: string) => request<void>(`/imports/${id}/cancel`, { method: 'POST' }),
+  opportunityPrompt: () => request<PromptConfiguration>('/settings/opportunity-prompt'),
+  updateOpportunityPrompt: (content: string) => request<PromptConfiguration>('/settings/opportunity-prompt', {
+    method: 'PUT',
+    body: JSON.stringify({ content }),
+  }),
+  resetOpportunityPrompt: () => request<PromptConfiguration>('/settings/opportunity-prompt/reset', {
+    method: 'POST',
+  }),
 }
 
 export function errorMessage(error: unknown): string {

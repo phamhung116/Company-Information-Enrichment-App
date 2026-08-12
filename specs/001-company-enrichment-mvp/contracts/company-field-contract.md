@@ -22,10 +22,16 @@ All scalar canonical keys are present in `canonicalFields`; unavailable values a
 
 ### Budget and opportunity rules
 
+- All AI assessment and synthesized-context values are provider results driven by the job's captured
+  business prompt and collected evidence. The application does not calculate hidden scores, select
+  fixed opportunities/budget levels, or substitute fixed assessment text. Schema rules below validate
+  shape and vocabulary only.
 - Imported/database `budgetSignal`: `HIGH | MEDIUM | LOW | UNKNOWN`, with origin `IMPORTED`.
 - Structured AI `budgetSignal`: only `HIGH | MEDIUM | LOW`, with origin `AI`; `UNKNOWN` fails schema validation.
 - `opportunityTypes`/`potentialFit` is required, unique, and may be `[]`, meaning no suitable opportunity. Non-empty values are limited to `STAFF_AUG`, `AI_PLATFORM`, `PROJECT_BASED`, and `SOLUTION_PARTNER`. `NO_FIT` is not valid.
 - Empty opportunity arrays do not trigger AI retry; structure, unsupported enum, duplicates, or other contract violations do.
+- `background.summary` is a synthesized evidence summary, not a raw source copy, and is limited to
+  500 characters. Unsupported optional context remains null.
 
 ## Additional CSV fields
 
