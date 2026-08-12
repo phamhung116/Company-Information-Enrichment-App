@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.adapters.protocols import SourceRequest
-from app.adapters.website import HttpWebsiteAdapter
+from app.adapters.website import HttpWebsiteAdapter, _prioritize_candidate_urls
 
 
 def _make_request(target: str) -> SourceRequest:
@@ -224,6 +224,29 @@ async def test_collect_discovers_sitemap_and_contact_socials(monkeypatch: pytest
     assert "https://www.linkedin.com/company/orbit-labs/" in result.candidate_fields.get("sourceUrls", [])
     assert result.candidate_fields.get("signals")
     assert any(signal["type"] == "HIRING" for signal in result.candidate_fields["signals"])
+
+
+def test_prioritize_candidate_urls_prefers_high_value_pages() -> None:
+    urls = [
+        "https://orbitlabs.example/privacy",
+        "https://orbitlabs.example/blog/launch",
+        "https://orbitlabs.example/jobs",
+        "https://orbitlabs.example/contact",
+        "https://orbitlabs.example/about-us",
+        "https://orbitlabs.example/solutions/platform",
+        "https://orbitlabs.example/terms",
+    ]
+
+    prioritized = _prioritize_candidate_urls(urls, source_url="https://orbitlabs.example/")
+
+    assert prioritized[:4] == [
+        "https://orbitlabs.example/jobs",
+        "https://orbitlabs.example/about-us",
+        "https://orbitlabs.example/contact",
+        "https://orbitlabs.example/solutions/platform",
+    ]
+    assert "https://orbitlabs.example/privacy" not in prioritized
+    assert "https://orbitlabs.example/terms" not in prioritized
 
 
 @pytest.mark.asyncio

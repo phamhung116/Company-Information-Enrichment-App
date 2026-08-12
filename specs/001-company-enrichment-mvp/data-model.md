@@ -240,7 +240,7 @@ Contains company FK, name, title, LinkedIn URL, predicted email and prediction m
 
 ### `signals`
 
-Contains company FK, signal type, event date, content, verification state, source URL, source attempt FK, and timestamps. Careers/news write signals; LinkedIn recent posts may be represented as LINKEDIN-provenance signals.
+Contains company FK, signal type, event date, content, verification state, source URL, source attempt FK, and timestamps. Careers/news write signals.
 
 ## Opportunity Assessments and Output Mapping
 

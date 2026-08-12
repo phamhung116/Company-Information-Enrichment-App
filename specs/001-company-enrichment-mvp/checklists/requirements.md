@@ -44,5 +44,9 @@
   background summaries are concise and evidence-based.
 - Validation iteration 6 completed after the approved 2026-08-12 company deletion workflow added
   atomic single/bulk deletion, explicit confirmation/cancellation, and active-enrichment protection.
+- Validation iteration 7 completed after the LinkedIn actor-shape clarification: company-profile
+  output keys like `employeeCountFormatted`, `companySizeBucket`, `followersCompact`,
+  `addressLocality`, `addressCountry`, `websiteUrl`, and `founded` are now specified for canonical
+  or flat `additionalFields` mapping.
 - AC-023/AC-024 are backend-only and have no frontend or generic-UI dependency.
 - All checklist items pass; the specification is ready for consistency analysis.

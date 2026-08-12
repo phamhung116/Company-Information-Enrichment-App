@@ -37,7 +37,6 @@ def _build_adapter_set(settings) -> AdapterSet:
 
     linkedin_actor_ids = [
         settings.apify_actor_id,
-        settings.apify_posts_actor_id,
         settings.apify_employees_actor_id,
     ]
     if settings.linkedin_enabled and settings.apify_api_token and all(linkedin_actor_ids):
@@ -58,7 +57,6 @@ def _build_adapter_set(settings) -> AdapterSet:
                 ("LINKEDIN_ENABLED", settings.linkedin_enabled),
                 ("APIFY_API_TOKEN", bool(settings.apify_api_token)),
                 ("APIFY_ACTOR_ID", bool(settings.apify_actor_id)),
-                ("APIFY_POSTS_ACTOR_ID", bool(settings.apify_posts_actor_id)),
                 ("APIFY_EMPLOYEES_ACTOR_ID", bool(settings.apify_employees_actor_id)),
             )
             if not value

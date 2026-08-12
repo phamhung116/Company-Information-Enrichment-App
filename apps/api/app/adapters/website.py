@@ -54,6 +54,42 @@ _PAGE_PATH_HINTS = (
     "hiring",
     "open-roles",
 )
+_IGNORED_PATH_HINTS = (
+    "privacy",
+    "terms",
+    "cookie",
+    "login",
+    "signin",
+    "signup",
+    "subscribe",
+    "help",
+    "support",
+    "faq",
+    "legal",
+)
+_MAX_SITEMAP_PAGES = 6
+_MAX_INTERNAL_PAGES = 2
+_PAGE_PRIORITY_RULES: tuple[tuple[str, int], ...] = (
+    ("home", 100),
+    ("about", 140),
+    ("company", 130),
+    ("who-we-are", 120),
+    ("contact", 125),
+    ("careers", 150),
+    ("jobs", 150),
+    ("hiring", 145),
+    ("open-roles", 145),
+    ("solutions", 110),
+    ("service", 105),
+    ("product", 105),
+    ("blog", 95),
+    ("news", 95),
+    ("press", 95),
+    ("resources", 80),
+    ("locations", 85),
+    ("team", 75),
+    ("leadership", 75),
+)
 _JS_HEAVY_MARKERS = ("__NEXT_DATA__", "__NUXT__", "data-reactroot", "window.__INITIAL_STATE__")
 _TECH_KEYWORDS = (
     "python",
@@ -87,6 +123,18 @@ _HIRING_SIGNAL_PHRASES = (
     "open positions",
     "careers",
     "jobs",
+    "tuyển dụng",
+    "cơ hội việc làm",
+    "vị trí đang mở",
+    "gia nhập đội ngũ",
+)
+_GROWTH_SIGNAL_PHRASES = (
+    "raised",
+    "series a",
+    "series b",
+    "funding",
+    "mở rộng",
+    "khai trương",
 )
 _ABOUT_PAGE_KEYWORDS = ("about", "company", "who we are", "our story", "mission", "vision")
 _CAREERS_PAGE_KEYWORDS = ("careers", "jobs", "open roles", "open positions", "join our team")
@@ -221,10 +269,10 @@ def _extract_fields(soup: BeautifulSoup, *, source_url: str) -> dict[str, Any]:
     if techs:
         candidate["technologies"] = techs
 
-    hiring_signals = _extract_hiring_signals(soup, source_url=source_url)
-    if hiring_signals:
+    signals = _extract_signals(soup, source_url=source_url)
+    if signals:
         candidate.setdefault("signals", [])
-        candidate["signals"].extend(hiring_signals)
+        candidate["signals"].extend(signals)
 
     contact_fields = _extract_contact_fields(soup, source_url=source_url)
     candidate = _merge_field_candidates(candidate, contact_fields)
@@ -414,22 +462,30 @@ def _extract_year(value: str) -> int | None:
     return None
 
 
-def _extract_hiring_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, Any]]:
+def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, Any]]:
     text = soup.get_text(" ", strip=True)
     lower_text = text.casefold()
-    matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_text]
-    if not matched:
-        return []
-    summary = f"Hiring-related content detected on {source_url}"
-    if matched:
-        summary += f": {', '.join(dict.fromkeys(matched))}"
-    return [
-        {
+    signals = []
+    
+    hiring_matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_text]
+    if hiring_matched:
+        summary = f"Hiring-related content detected on {source_url}: {', '.join(dict.fromkeys(hiring_matched))}"
+        signals.append({
             "type": "HIRING",
             "summary": summary,
             "source_url": source_url,
-        }
-    ]
+        })
+        
+    growth_matched = [phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_text]
+    if growth_matched:
+        summary = f"Growth/Funding content detected on {source_url}: {', '.join(dict.fromkeys(growth_matched))}"
+        signals.append({
+            "type": "GROWTH",
+            "summary": summary,
+            "source_url": source_url,
+        })
+        
+    return signals
 
 
 def _extract_text_fields(soup: BeautifulSoup, *, source_url: str) -> dict[str, Any]:
@@ -454,15 +510,7 @@ def _extract_text_fields(soup: BeautifulSoup, *, source_url: str) -> dict[str, A
     if technologies:
         candidate["technologies"] = technologies
 
-    if any(phrase in lower_text for phrase in _HIRING_SIGNAL_PHRASES):
-        candidate.setdefault("signals", [])
-        candidate["signals"].append(
-            {
-                "type": "HIRING",
-                "summary": f"Hiring-related content detected on {source_url}",
-                "source_url": source_url,
-            }
-        )
+    # Hiring signals are already extracted globally in _extract_fields now
 
     return candidate
 
@@ -581,12 +629,55 @@ def anchor_text_matches(anchor: Any) -> bool:
     return any(hint in text for hint in hints)
 
 
+def _score_candidate_url(url: str, *, base_host: str) -> int:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"}:
+        return 0
+    if (parsed.hostname or "").casefold() != base_host:
+        return 0
+
+    path = (parsed.path or "/").casefold().strip("/")
+    if not path:
+        return 100
+    if any(hint in path for hint in _IGNORED_PATH_HINTS):
+        return 0
+
+    score = 10
+    for hint, weight in _PAGE_PRIORITY_RULES:
+        if hint in path:
+            score = max(score, weight)
+    if "about" in path:
+        score = max(score, 140)
+    if "contact" in path:
+        score = max(score, 125)
+    if "career" in path or "job" in path or "hire" in path:
+        score = max(score, 150)
+    if any(token in path for token in ("product", "service", "solution")):
+        score = max(score, 110)
+    if any(token in path for token in ("blog", "news", "press")):
+        score = max(score, 95)
+    return score
+
+
+def _prioritize_candidate_urls(urls: list[str], *, source_url: str) -> list[str]:
+    parsed_source = urlsplit(source_url)
+    base_host = (parsed_source.hostname or "").casefold()
+    scored: list[tuple[int, int, str]] = []
+    for index, url in enumerate(_dedupe_urls(urls)):
+        score = _score_candidate_url(url, base_host=base_host)
+        if score <= 0:
+            continue
+        scored.append((score, index, url))
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [url for _score, _index, url in scored]
+
+
 async def _merge_additional_pages(
     client: httpx.AsyncClient,
     *,
     source_url: str,
     timeout: float,
-) -> tuple[dict[str, Any], dict[str, Any], bytes, BeautifulSoup]:
+) -> tuple[dict[str, Any], dict[str, Any], bytes, BeautifulSoup, str]:
     """Crawl likely about/careers pages and merge additional evidence."""
     response = await client.get(source_url)
     response.raise_for_status()
@@ -594,6 +685,8 @@ async def _merge_additional_pages(
     soup = BeautifulSoup(primary_html, "html.parser")
     candidate_fields = _extract_fields(soup, source_url=str(response.url))
     evidence = _extract_evidence(soup, source_url=str(response.url))
+    
+    aggregated_text_blocks = [soup.get_text(" ", strip=True)]
 
     extra_urls = await _discover_sitemap_links(
         client,
@@ -601,8 +694,9 @@ async def _merge_additional_pages(
         timeout=timeout,
     )
     extra_urls.extend(_discover_internal_links(soup, source_url=str(response.url)))
+    prioritized_urls = _prioritize_candidate_urls(extra_urls, source_url=str(response.url))
 
-    for extra_url in _dedupe_urls(extra_urls):
+    for extra_url in prioritized_urls[: _MAX_SITEMAP_PAGES + _MAX_INTERNAL_PAGES]:
         try:
             extra_response = await client.get(extra_url)
             extra_response.raise_for_status()
@@ -615,8 +709,9 @@ async def _merge_additional_pages(
         extra_evidence = _extract_evidence(extra_soup, source_url=str(extra_response.url))
         candidate_fields = _merge_field_candidates(candidate_fields, extra_fields)
         evidence.setdefault("pages", []).append(extra_evidence)
+        aggregated_text_blocks.append(extra_soup.get_text(" ", strip=True))
 
-    return candidate_fields, evidence, primary_html, soup
+    return candidate_fields, evidence, primary_html, soup, "\n\n---\n\n".join(aggregated_text_blocks)
 
 
 async def _discover_sitemap_links(
@@ -822,7 +917,8 @@ class HttpWebsiteAdapter:
         async def _on_redirect(response: httpx.Response) -> None:
             location = response.headers.get("location", "")
             if location:
-                _validate_url_ssrf(location)  # raises SsrfError on failure
+                absolute_location = urljoin(str(response.url), location)
+                _validate_url_ssrf(absolute_location)  # raises SsrfError on failure
 
         async with httpx.AsyncClient(
             follow_redirects=True,
@@ -837,6 +933,7 @@ class HttpWebsiteAdapter:
                     evidence,
                     primary_html,
                     primary_soup,
+                    aggregated_text,
                 ) = await _merge_additional_pages(client, source_url=url, timeout=timeout)
             except httpx.TimeoutException:
                 logger.info("website_timeout", extra={"url": url})
@@ -889,6 +986,12 @@ class HttpWebsiteAdapter:
                 failure_detail="No extractable company fields found.",
                 observed_at=datetime.now(tz=UTC),
             )
+
+        from app.services.financial_extractor import extract_financial_data
+        financials = await extract_financial_data(aggregated_text)
+        if financials:
+            valid_financials = {k: v for k, v in financials.items() if v is not None}
+            candidate_fields.update(valid_financials)
 
         return succeeded_result(
             _SOURCE_TYPE,

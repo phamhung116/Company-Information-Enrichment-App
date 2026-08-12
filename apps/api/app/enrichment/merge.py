@@ -29,7 +29,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import DataOrigin, SourceStatus, SourceType
-from app.models.tables import Company, FieldProvenance, SourceAttempt
+from app.models.tables import Company, FieldProvenance, SourceAttempt, Contact, Signal
 from app.enrichment.normalize import normalize_crawl_payload
 
 logger = logging.getLogger("company_enrichment.enrichment.merge")
@@ -45,27 +45,27 @@ _FIELD_PRECEDENCE: dict[str, list[SourceType]] = {
     # Website-first contact and description fields
     "name": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "website": [SourceType.WEBSITE, SourceType.LINKEDIN],
-    "facebook": [SourceType.WEBSITE],
-    "twitter": [SourceType.WEBSITE],
+    "facebook": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "twitter": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "street": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "city": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "state": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "country": [SourceType.WEBSITE, SourceType.LINKEDIN],
-    "postcode": [SourceType.WEBSITE],
-    "company_phone": [SourceType.WEBSITE],
+    "postcode": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "company_phone": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "description": [SourceType.WEBSITE, SourceType.LINKEDIN],
-    "keywords": [SourceType.WEBSITE],
-    "technologies": [SourceType.WEBSITE],
+    "keywords": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "technologies": [SourceType.WEBSITE, SourceType.LINKEDIN],
     # LinkedIn-first classification/headcount fields
     "industry": [SourceType.LINKEDIN, SourceType.WEBSITE],
     "employee_count": [SourceType.LINKEDIN, SourceType.WEBSITE],
     "founded_year": [SourceType.LINKEDIN, SourceType.WEBSITE],
     # LinkedIn-only
-    "linkedin": [SourceType.LINKEDIN],
-    "sic_codes": [SourceType.WEBSITE],
-    "naics_codes": [SourceType.WEBSITE],
+    "linkedin": [SourceType.LINKEDIN, SourceType.WEBSITE],
+    "sic_codes": [SourceType.WEBSITE, SourceType.LINKEDIN],
+    "naics_codes": [SourceType.WEBSITE, SourceType.LINKEDIN],
     "parent_company_name": [SourceType.LINKEDIN, SourceType.WEBSITE],
-    "retail_locations": [SourceType.WEBSITE],
+    "retail_locations": [SourceType.WEBSITE, SourceType.LINKEDIN],
 }
 
 # Maps normalized_snapshot keys → Company column names (when they differ)
@@ -230,8 +230,8 @@ async def apply_source_merge(
             # We use ordered_sources: index 0 = highest precedence.
             break  # current_value set from some source; don't downgrade unless it's None
 
-    # Merge shortDescription (additional_fields exception)
-    _merge_short_description(
+    # Merge additional_fields
+    _merge_additional_fields(
         company=company,
         source_snapshots=source_snapshots,
         completed_attempts=completed_attempts,
@@ -243,6 +243,13 @@ async def apply_source_merge(
     # Apply column updates
     if updates:
         await session.execute(update(Company).where(Company.id == company_id).values(**updates))
+
+    # Insert Contact and Signal rows
+    await _insert_contacts_and_signals(
+        session=session,
+        company_id=company_id,
+        completed_attempts=completed_attempts,
+    )
 
     # Persist provenance rows (upsert-like: insert if field not yet tracked)
     for prov in provenance_rows:
@@ -258,7 +265,7 @@ async def apply_source_merge(
     )
 
 
-def _merge_short_description(
+def _merge_additional_fields(
     *,
     company: Company,
     source_snapshots: dict[SourceType, dict[str, Any]],
@@ -267,40 +274,113 @@ def _merge_short_description(
     provenance_rows: list[dict[str, Any]],
     company_id: uuid.UUID,
 ) -> None:
-    """Apply the shortDescription exception (additional_fields.shortDescription).
+    """Merge additionalFields and apply the shortDescription exception."""
+    merged_additional = dict(company.additional_fields or {})
+    existing_short_desc = merged_additional.get("shortDescription")
 
-    Website has precedence; LinkedIn fills it only if Website has no value.
-    """
-    existing = (company.additional_fields or {}).get("shortDescription")
-    if existing:
-        return  # already set; do not overwrite
-
+    # Iterate from lowest to highest precedence for generic additional fields
     for source_type in (SourceType.WEBSITE, SourceType.LINKEDIN):
         snapshot = source_snapshots.get(source_type)
-        if snapshot is None:
+        if not snapshot:
             continue
-        value = snapshot.get("description") or snapshot.get("shortDescription")
-        if not value:
-            continue
+            
+        adds = snapshot.get("additionalFields")
+        if adds and isinstance(adds, dict):
+            for k, v in adds.items():
+                if k == "shortDescription" and existing_short_desc:
+                    continue  # preserve existing shortDescription
+                merged_additional[k] = v
+                attempt = _find_attempt(completed_attempts, source_type)
+                if attempt:
+                    provenance_rows.append(
+                        _make_provenance(
+                            company_id=company_id,
+                            field_name=k,
+                            origin=_source_type_to_origin(source_type),
+                            source_attempt_id=attempt.id,
+                            source_url=attempt.request_target,
+                            observed_at=attempt.finished_at,
+                        )
+                    )
+        
+        # Apply the shortDescription exception logic explicitly
+        desc_val = snapshot.get("description") or snapshot.get("shortDescription")
+        if desc_val and not merged_additional.get("shortDescription"):
+            merged_additional["shortDescription"] = desc_val
+            attempt = _find_attempt(completed_attempts, source_type)
+            if attempt:
+                provenance_rows.append(
+                    _make_provenance(
+                        company_id=company_id,
+                        field_name="shortDescription",
+                        origin=_source_type_to_origin(source_type),
+                        source_attempt_id=attempt.id,
+                        source_url=attempt.request_target,
+                        observed_at=attempt.finished_at,
+                    )
+                )
 
-        # Merge into additional_fields.
-        merged_additional = dict(company.additional_fields or {})
-        merged_additional["shortDescription"] = value
+    if merged_additional != (company.additional_fields or {}):
         updates["additional_fields"] = merged_additional
 
-        attempt = _find_attempt(completed_attempts, source_type)
-        if attempt:
-            provenance_rows.append(
-                _make_provenance(
+
+async def _insert_contacts_and_signals(
+    session: AsyncSession,
+    *,
+    company_id: uuid.UUID,
+    completed_attempts: list[SourceAttempt],
+) -> None:
+    from sqlalchemy import delete
+    
+    completed_ids = [a.id for a in completed_attempts]
+    if not completed_ids:
+        return
+        
+    await session.execute(delete(Contact).where(Contact.company_id == company_id, Contact.source_attempt_id.in_(completed_ids)))
+    await session.execute(delete(Signal).where(Signal.company_id == company_id, Signal.source_attempt_id.in_(completed_ids)))
+    
+    for attempt in completed_attempts:
+        snapshot = attempt.normalized_snapshot
+        if not snapshot:
+            continue
+            
+        people = snapshot.get("people") or []
+        for p in people:
+            session.add(
+                Contact(
+                    id=uuid.uuid4(),
                     company_id=company_id,
-                    field_name="shortDescription",
-                    origin=_source_type_to_origin(source_type),
+                    name=p.get("name") or "Unknown",
+                    title=p.get("title"),
+                    linkedin_url=p.get("linkedinUrl"),
+                    predicted_email=p.get("predictedEmail"),
+                    is_email_predicted=bool(p.get("predictedEmail")),
+                    decision_making_role=p.get("decisionMakingRole"),
                     source_attempt_id=attempt.id,
-                    source_url=attempt.request_target,
-                    observed_at=attempt.finished_at,
                 )
             )
-        break
+            
+        signals = snapshot.get("signals") or []
+        for s in signals:
+            event_date_val = s.get("event_date")
+            if isinstance(event_date_val, str):
+                try:
+                    event_date_val = datetime.fromisoformat(event_date_val[:10]).date()
+                except ValueError:
+                    event_date_val = None
+
+            session.add(
+                Signal(
+                    id=uuid.uuid4(),
+                    company_id=company_id,
+                    signal_type=s.get("signal_type") or s.get("type") or "UNKNOWN",
+                    event_date=event_date_val,
+                    content=s.get("content") or "",
+                    verification_state=s.get("verification_state"),
+                    source_url=s.get("source_url") or attempt.request_target,
+                    source_attempt_id=attempt.id,
+                )
+            )
 
 
 def _find_attempt(attempts: list[SourceAttempt], source_type: SourceType) -> SourceAttempt | None:

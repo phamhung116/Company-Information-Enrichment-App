@@ -18,7 +18,7 @@ project constitution, prototype flows, and reference CSV in that priority order.
   trùng trên từng dòng; chỉ sau khi người dùng xác nhận mới import các dòng hợp lệ.
 - Q: Khi nhiều nguồn enrichment trả về giá trị khác nhau cho cùng một trường, hệ thống phải chọn giá
   trị chuẩn nào? → A: Website ưu tiên cho thông tin liên hệ, mô tả và công nghệ; LinkedIn ưu tiên cho
-  ngành, nhân sự, người liên hệ và bài đăng; careers/news chỉ tạo signals; AI chỉ ghi trường AI; dùng
+  ngành, nhân sự, người liên hệ; careers/news chỉ tạo signals; AI chỉ ghi trường AI; dùng
   nguồn khác khi nguồn ưu tiên không có giá trị và giữ provenance của mọi nguồn.
 - Q: Khi người dùng retry một enrichment bị lỗi hoặc chỉ thành công một phần, những bước nào phải chạy
   lại? → A: Chỉ chạy lại các nguồn FAILED; chạy lại AI nếu retry bổ sung hoặc thay đổi dữ liệu nguồn.
@@ -58,6 +58,11 @@ project constitution, prototype flows, and reference CSV in that priority order.
 - AI-generated background fields MUST synthesize and distill the available evidence rather than copy
   long source passages. `background.summary` MUST be concise and MUST NOT exceed 500 characters;
   optional fields unsupported by the prompt or evidence remain null rather than being invented.
+
+### Session 2026-08-12 — Crawler & Source Precedence Mapping
+
+- Q: Khi nguồn dữ liệu ưu tiên (như Website cho địa chỉ) không có thông tin, hệ thống có lấy bù từ nguồn khác không? → A: Có, áp dụng quy tắc dự phòng. Mọi trường dữ liệu đều có thể fallback qua lại giữa Website và LinkedIn nếu nguồn ưu tiên trả về rỗng (ví dụ: lấy số điện thoại, địa chỉ từ LinkedIn nếu Website thiếu).
+- Q: Do Apify LinkedIn actor trả về cấu trúc phức tạp (địa chỉ dạng mảng, industry dạng object, employee thiếu fullName), dữ liệu được chuẩn hóa như thế nào? → A: Hệ thống sẽ lọc địa chỉ ưu tiên có cờ `isHeadquarters` / `headquarter`; tự động trích xuất chuỗi `name` hoặc `title` từ object industry; khôi phục tên nhân viên bằng cách ghép `firstName` + `lastName`; ưu tiên dùng `currentPosition` cho chức danh thay vì `headline`; và trích xuất thêm `company_phone` cũng như `email` (từ mảng `emails`) nếu có.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -146,7 +151,7 @@ work is active, and inspect the final or partial company record.
    and sitemap expansion when available.
 8. **AC-013 / FR-012, FR-014** — **Given** an available and authorized LinkedIn access method,
    **When** LinkedIn enrichment succeeds, **Then** available company description, industry,
-   employee count, contacts, and recent-post data are normalized with LinkedIn provenance, and
+   employee count, and contacts are normalized with LinkedIn provenance, and
    throttling respects the job deadline instead of waiting past it.
 9. **AC-014 / FR-015** — **Given** accessible careers or public-news content containing a recent
    business or hiring signal, **When** the applicable source succeeds, **Then** the signal is stored
@@ -171,7 +176,7 @@ work is active, and inspect the final or partial company record.
 13. **AC-036 / FR-013, FR-014, FR-015, FR-016, FR-033** — **Given** multiple sources return different
     values for an overlapping field, **When** the company record is resolved, **Then** website data
     is canonical for company contact, description, and technology fields; LinkedIn data is canonical
-    for industry, employee count, contacts, and recent posts; careers and news write only signals; AI
+    for industry, employee count, and contacts; careers and news write only signals; AI
     writes only AI assessment and synthesized-context fields; a non-preferred source supplies a value
     only when the preferred source has none; and provenance from every contributing source remains
     available.
@@ -378,7 +383,7 @@ company seeds into traceable company intelligence and a structured assessment of
   enrichment, reviews company and contact intelligence, and configures the opportunity prompt.
 - **External Public Data Source**: Supplies company, careers, news, or signal data and can succeed,
   throttle, block, or fail independently.
-- **LinkedIn Data Source**: Supplies company, contact, and recent-post information using authorized
+- **LinkedIn Data Source**: Supplies company and contact information using authorized
   access supplied to the MVP.
 - **Opportunity Analysis Provider**: Produces structured opportunity-assessment data from enriched
   company context and the active prompt; the RFP explicitly permits either a live provider or a mock.
@@ -426,12 +431,13 @@ company seeds into traceable company intelligence and a structured assessment of
   domain for about/careers-style pages and MAY fall back to a headless browser when the page is
   heavily client-rendered or otherwise sparse.
 - **FR-014**: LinkedIn enrichment MUST collect available company description, employee count,
-  industry, contacts, and recent posts using authorized access. It MUST apply rate limiting, retries,
-  and explicit handling of blocked access. LinkedIn outbound concurrency and minimum request interval
-  MUST be configurable and shared across workers, with defaults of one concurrent request and five
-  seconds between request starts. HTTP 429 MUST honor a valid `Retry-After`; automatic attempts MUST
-  stop at the configured limit, default three, and exhaustion MUST fail only the LinkedIn source. The
-  adapter MUST stop waiting if the job deadline would expire before a throttle lease can be acquired.
+  industry, contacts, and actor-provided company size, follower count, and location
+  values using authorized access. It MUST apply rate limiting, retries, and explicit handling of
+  blocked access. LinkedIn outbound concurrency and minimum request interval MUST be configurable and
+  shared across workers, with defaults of one concurrent request and five seconds between request
+  starts. HTTP 429 MUST honor a valid `Retry-After`; automatic attempts MUST stop at the configured
+  limit, default three, and exhaustion MUST fail only the LinkedIn source. The adapter MUST stop
+  waiting if the job deadline would expire before a throttle lease can be acquired.
 - **FR-015**: The system MUST collect supported recent hiring and business signals from applicable
   careers and public-news sources and retain their source provenance.
 - **FR-016**: A source failure MUST be recorded independently and MUST NOT discard or overwrite data
@@ -525,7 +531,7 @@ company seeds into traceable company intelligence and a structured assessment of
   saved opportunity-analysis prompt MUST be shared rather than isolated per account.
 - **FR-033**: Conflicting source values MUST follow fixed field ownership. Website data MUST take
   precedence for company contact, description, and technology fields. LinkedIn data MUST take
-  precedence for industry, employee count, contacts, and recent posts. Careers and public-news
+  precedence for industry, employee count, and contacts. Careers and public-news
   sources MUST write only signals. Opportunity analysis MUST write only AI assessment and
   synthesized-context fields. A non-preferred source MAY fill an owned field only when the preferred
   source has no value. The system MUST retain provenance for every contributing source regardless of
@@ -751,8 +757,13 @@ authorize or require Apollo API integration.
    AI assessment/context content. The application enforces only the structured contract, preserves
    provider output without substituting fixed conclusions, and bounds synthesized summaries to keep
    them concise.
+8. **Q8 — LinkedIn actor shape mapping**: Apify LinkedIn company-profile output may expose useful
+   values through keys such as `employeeCountFormatted`, `companySizeBucket`, `followersCompact`,
+   `addressLocality`, `addressCountry`, `websiteUrl`, and `founded`. These values are normalized into
+   canonical company fields when they support the contract, and preserved in a flat one-level
+   `additionalFields` object when they are useful but non-canonical.
 
-Q1–Q6 were approved by the user on 2026-08-10. Q7 was approved on 2026-08-12.
+Q1–Q6 were approved by the user on 2026-08-10. Q7 and Q8 were approved on 2026-08-12.
 
 ## Success Criteria *(mandatory)*
 
