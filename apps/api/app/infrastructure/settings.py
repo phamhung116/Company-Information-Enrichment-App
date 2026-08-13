@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Apify (LinkedIn scraping via Apify platform)
     apify_api_token: str = ""
     apify_actor_id: str = ""
+    apify_posts_actor_id: str = ""
     apify_employees_actor_id: str = ""
     apify_poll_interval_seconds: float = Field(default=3.0, ge=0.5)
     apify_poll_timeout_seconds: float = Field(default=120.0, ge=10.0)
@@ -52,7 +53,7 @@ class Settings(BaseSettings):
             raise ValueError("AI_PROVIDER must be 'gemini' or 'mock'")
         return provider
 
-    @field_validator("apify_actor_id", "apify_employees_actor_id")
+    @field_validator("apify_actor_id", "apify_posts_actor_id", "apify_employees_actor_id")
     @classmethod
     def normalize_apify_actor_id(cls, value: str) -> str:
         cleaned = value.strip()

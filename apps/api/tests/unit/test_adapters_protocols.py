@@ -1,7 +1,7 @@
 """Unit tests for adapter protocols, data types, and failure taxonomy."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -29,7 +29,7 @@ def _make_request(source_type: SourceType = SourceType.WEBSITE) -> SourceRequest
         company_id=uuid.uuid4(),
         source_type=source_type,
         target="https://example.com",
-        deadline=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        deadline=datetime(2099, 1, 1, tzinfo=UTC),
     )
 
 
@@ -47,7 +47,7 @@ def test_source_request_is_immutable() -> None:
 def test_source_request_fields() -> None:
     attempt_id = uuid.uuid4()
     company_id = uuid.uuid4()
-    deadline = datetime(2030, 6, 1, tzinfo=timezone.utc)
+    deadline = datetime(2030, 6, 1, tzinfo=UTC)
     req = SourceRequest(
         attempt_id=attempt_id,
         company_id=company_id,
@@ -68,7 +68,7 @@ def test_source_request_fields() -> None:
 
 
 def test_succeeded_result_outcome() -> None:
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     result = succeeded_result(
         SourceType.WEBSITE,
         candidate_fields={"name": "Acme"},
@@ -82,7 +82,7 @@ def test_succeeded_result_outcome() -> None:
 
 
 def test_failed_result_outcome() -> None:
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     result = failed_result(
         SourceType.LINKEDIN,
         failure_code=FailureCode.SOURCE_RATE_LIMITED,
@@ -97,7 +97,7 @@ def test_failed_result_outcome() -> None:
 
 
 def test_skipped_result_outcome() -> None:
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     result = skipped_result(
         SourceType.NEWS,
         observed_at=now,

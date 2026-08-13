@@ -1,7 +1,7 @@
+import json
 import logging
 import uuid
 from datetime import UTC, datetime
-import json
 from decimal import Decimal
 from typing import Any
 
@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.protocols import RecoveryAdapter, RecoveryRequest
 from app.enrichment.merge import _CANONICAL_COLUMNS, _make_provenance, _upsert_provenance
-from app.models.enums import DataOrigin, SourceType
+from app.models.enums import DataOrigin
 from app.models.tables import Company, SourceAttempt
 
 logger = logging.getLogger("company_enrichment.enrichment.recovery")

@@ -8,7 +8,7 @@ For DB-integrated throttle tests that run against a real database, see:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -20,7 +20,7 @@ from app.infrastructure.linkedin_throttle import (
 
 
 def _now() -> datetime:
-    return datetime.now(tz=timezone.utc)
+    return datetime.now(tz=UTC)
 
 
 def _make_state(
@@ -103,8 +103,12 @@ async def test_acquire_rejected_when_max_concurrency_reached() -> None:
     state_full = _make_state(active_leases=1)
 
     with (
-        patch.object(coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_full),
-        patch.object(coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0),
+        patch.object(
+            coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_full
+        ),
+        patch.object(
+            coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0
+        ),
     ):
         result = await coordinator.acquire(session, attempt_id=uuid.uuid4())
 
@@ -127,8 +131,12 @@ async def test_acquire_rejected_when_interval_not_elapsed() -> None:
     state_recent = _make_state(active_leases=0, last_request_started_at=recent)
 
     with (
-        patch.object(coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_recent),
-        patch.object(coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0),
+        patch.object(
+            coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_recent
+        ),
+        patch.object(
+            coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0
+        ),
     ):
         result = await coordinator.acquire(session, attempt_id=uuid.uuid4())
 
@@ -154,8 +162,12 @@ async def test_acquire_succeeds_when_slot_available() -> None:
     lease_id = uuid.uuid4()
 
     with (
-        patch.object(coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_free),
-        patch.object(coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0),
+        patch.object(
+            coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_free
+        ),
+        patch.object(
+            coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0
+        ),
         patch.object(coordinator, "_insert_lease", new_callable=AsyncMock, return_value=lease_id),
         patch.object(coordinator, "_increment_leases", new_callable=AsyncMock),
     ):
@@ -175,8 +187,12 @@ async def test_acquire_succeeds_with_no_previous_request() -> None:
     lease_id = uuid.uuid4()
 
     with (
-        patch.object(coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_fresh),
-        patch.object(coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0),
+        patch.object(
+            coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_fresh
+        ),
+        patch.object(
+            coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=0
+        ),
         patch.object(coordinator, "_insert_lease", new_callable=AsyncMock, return_value=lease_id),
         patch.object(coordinator, "_increment_leases", new_callable=AsyncMock),
     ):
@@ -196,15 +212,25 @@ async def test_acquire_after_stale_expiry_grants_slot() -> None:
     coordinator = _make_coordinator(max_concurrency=1)
     session = AsyncMock()
 
-    state_full = _make_state(active_leases=1, last_request_started_at=_now() - timedelta(seconds=30))
-    state_after_expire = _make_state(active_leases=0, last_request_started_at=_now() - timedelta(seconds=30))
+    state_full = _make_state(
+        active_leases=1, last_request_started_at=_now() - timedelta(seconds=30)
+    )
+    state_after_expire = _make_state(
+        active_leases=0, last_request_started_at=_now() - timedelta(seconds=30)
+    )
 
     lease_id = uuid.uuid4()
 
     with (
-        patch.object(coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_full),
-        patch.object(coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=1),
-        patch.object(coordinator, "_refresh_state", new_callable=AsyncMock, return_value=state_after_expire),
+        patch.object(
+            coordinator, "_upsert_and_lock", new_callable=AsyncMock, return_value=state_full
+        ),
+        patch.object(
+            coordinator, "_expire_stale_leases_locked", new_callable=AsyncMock, return_value=1
+        ),
+        patch.object(
+            coordinator, "_refresh_state", new_callable=AsyncMock, return_value=state_after_expire
+        ),
         patch.object(coordinator, "_insert_lease", new_callable=AsyncMock, return_value=lease_id),
         patch.object(coordinator, "_increment_leases", new_callable=AsyncMock),
     ):

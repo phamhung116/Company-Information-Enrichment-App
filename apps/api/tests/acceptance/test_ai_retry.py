@@ -89,17 +89,13 @@ async def test_manual_ai_retry_reuses_source_snapshot_and_resolves_failed_job(
                 )
             )
 
-    accepted = await authenticated_client.post(
-        f"/api/v1/enrichment-jobs/{job_id}/ai-retries"
-    )
+    accepted = await authenticated_client.post(f"/api/v1/enrichment-jobs/{job_id}/ai-retries")
     assert accepted.status_code == 202, accepted.text
     assert accepted.json()["trigger"] == "MANUAL_AI_RETRY"
     assert accepted.json()["status"] == "WAITING"
     assert accepted.json()["attemptNumber"] == 2
 
-    duplicate = await authenticated_client.post(
-        f"/api/v1/enrichment-jobs/{job_id}/ai-retries"
-    )
+    duplicate = await authenticated_client.post(f"/api/v1/enrichment-jobs/{job_id}/ai-retries")
     assert duplicate.status_code == 409
     assert duplicate.json()["code"] == "AI_RETRY_ACTIVE"
 
@@ -118,14 +114,14 @@ async def test_manual_ai_retry_reuses_source_snapshot_and_resolves_failed_job(
         job = await session.get(EnrichmentJob, job_id)
         company = await session.get(Company, company_id)
         source_count = await session.scalar(
-            select(func.count()).select_from(SourceAttempt).where(
-                SourceAttempt.owning_job_id == job_id
-            )
+            select(func.count())
+            .select_from(SourceAttempt)
+            .where(SourceAttempt.owning_job_id == job_id)
         )
         assessment_count = await session.scalar(
-            select(func.count()).select_from(OpportunityAssessment).where(
-                OpportunityAssessment.job_id == job_id
-            )
+            select(func.count())
+            .select_from(OpportunityAssessment)
+            .where(OpportunityAssessment.job_id == job_id)
         )
         completed_retry = await session.scalar(
             select(AnalysisAttempt).where(

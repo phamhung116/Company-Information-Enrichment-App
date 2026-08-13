@@ -255,11 +255,16 @@ class ApifyLinkedInAdapter:
 
             merged = _merge_actor_payloads(results)
             merged = normalize_crawl_payload(merged, source_type=_SOURCE_TYPE)
-            if not any(merged.get(k) for k in ("name", "description", "industry", "employee_count")):
+            if not any(
+                merged.get(k) for k in ("name", "description", "industry", "employee_count")
+            ):
                 return failed_result(
                     _SOURCE_TYPE,
                     failure_code=FailureCode.SOURCE_NO_DATA,
-                    failure_detail=f"LinkedIn actors returned no useful company data. Failures: {failures}",
+                    failure_detail=(
+                        "LinkedIn actors returned no useful company data. "
+                        f"Failures: {failures}"
+                    ),
                     observed_at=datetime.now(tz=UTC),
                 )
 
@@ -307,7 +312,9 @@ class ApifyLinkedInAdapter:
                 observed_at=datetime.now(tz=UTC),
             )
 
-        return await self._fetch_dataset(client, headers, run_id=run_id, request=request, actor=actor)
+        return await self._fetch_dataset(
+            client, headers, run_id=run_id, request=request, actor=actor
+        )
 
     async def _create_run(
         self,
@@ -371,8 +378,7 @@ class ApifyLinkedInAdapter:
                 _SOURCE_TYPE,
                 failure_code=FailureCode.SOURCE_PARSE_FAILED,
                 failure_detail=(
-                    f"Apify returned HTTP {response.status_code} when creating run. "
-                    f"{error_detail}"
+                    f"Apify returned HTTP {response.status_code} when creating run. {error_detail}"
                 ),
                 observed_at=datetime.now(tz=UTC),
             )
@@ -386,7 +392,6 @@ class ApifyLinkedInAdapter:
                 failure_detail="Could not parse Apify run creation response.",
                 observed_at=datetime.now(tz=UTC),
             )
-
 
     async def _poll_run(
         self,
@@ -489,7 +494,9 @@ class ApifyLinkedInAdapter:
                 async with session.begin():
                     await self._throttle.release(session, attempt_id=attempt_id)
         except Exception:
-            logger.exception("linkedin_throttle_release_error", extra={"attempt_id": str(attempt_id)})
+            logger.exception(
+                "linkedin_throttle_release_error", extra={"attempt_id": str(attempt_id)}
+            )
 
     @staticmethod
     def _build_actor_configs(settings: Settings) -> list[LinkedInActorConfig]:
@@ -499,6 +506,12 @@ class ApifyLinkedInAdapter:
                 actor_id=settings.apify_actor_id,
                 kind="company_profile",
                 enabled=bool(settings.apify_actor_id),
+            ),
+            LinkedInActorConfig(
+                name="company_posts",
+                actor_id=settings.apify_posts_actor_id,
+                kind="posts",
+                enabled=bool(settings.apify_posts_actor_id),
             ),
             LinkedInActorConfig(
                 name="company_employees",
@@ -513,9 +526,52 @@ class ApifyLinkedInAdapter:
 def _map_actor_output(
     items: list[dict[str, Any]], *, actor: LinkedInActorConfig, target_url: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    if actor.kind == "posts":
+        return _map_posts_actor(items, target_url=target_url)
     if actor.kind == "employees":
         return _map_employees_actor(items, target_url=target_url)
     return _map_company_profile_actor(items[0], target_url=target_url)
+
+
+def _map_posts_actor(
+    items: list[dict[str, Any]], *, target_url: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    posts: list[dict[str, Any]] = []
+    signals: list[dict[str, Any]] = []
+    for item in items:
+        content = _str(item.get("content") or item.get("text"))
+        if not content:
+            continue
+        posted_at = item.get("postedAt") or item.get("timestamp")
+        posts.append(
+            {
+                "content": content,
+                "postedAt": posted_at,
+                "reactionCount": item.get("reactionCount"),
+                "commentCount": item.get("commentCount"),
+                "repostCount": item.get("repostCount"),
+                "mediaType": item.get("mediaType"),
+                "articleTitle": item.get("article_title"),
+                "articleUrl": item.get("article_url"),
+            }
+        )
+        signals.append(
+            {
+                "type": "LINKEDIN_POST",
+                "content": content,
+                "event_date": posted_at,
+                "source_url": target_url,
+            }
+        )
+
+    return (
+        {
+            "people": [],
+            "signals": signals,
+            "additionalFields": {"recentPosts": posts},
+        },
+        {"source_url": target_url, "post_count": len(posts)},
+    )
 
 
 def _map_company_profile_actor(
@@ -536,9 +592,7 @@ def _map_company_profile_actor(
         "description": _str(item.get("description") or item.get("about")),
         "industry": _extract_first(item.get("industries") or item.get("industry")),
         "employee_count": _int(
-            item.get("employeeCount")
-            or item.get("staffCount")
-            or item.get("companySizeBucket")
+            item.get("employeeCount") or item.get("staffCount") or item.get("companySizeBucket")
         ),
         "founded_year": _int(
             item.get("foundedOn", {}).get("year")
@@ -575,43 +629,62 @@ def _map_company_profile_actor(
         for update in updates:
             content = ""
             if isinstance(update, dict):
-                content = _str(update.get("text") or update.get("articleTitle") or update.get("articleSubtitle")) or ""
+                content = (
+                    _str(
+                        update.get("text")
+                        or update.get("articleTitle")
+                        or update.get("articleSubtitle")
+                    )
+                    or ""
+                )
             elif isinstance(update, str):
                 content = update
-                
+
             lower_content = content.casefold()
             if not lower_content:
                 continue
-                
-            hiring_matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_content]
+
+            hiring_matched = [
+                phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_content
+            ]
             if hiring_matched:
-                signals.append({
-                    "type": "HIRING",
-                    "summary": (
-                        "LinkedIn hiring signal:"
-                        f" detected hiring evidence ({', '.join(dict.fromkeys(hiring_matched))})."
-                        " No exact role could be confirmed from the update."
-                    ),
-                    "source_url": target_url,
-                })
+                signals.append(
+                    {
+                        "type": "HIRING",
+                        "summary": (
+                            "LinkedIn hiring signal:"
+                            " detected hiring evidence "
+                            f"({', '.join(dict.fromkeys(hiring_matched))})."
+                            " No exact role could be confirmed from the update."
+                        ),
+                        "source_url": target_url,
+                    }
+                )
                 continue
-                
-            growth_matched = [phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_content]
+
+            growth_matched = [
+                phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_content
+            ]
             if growth_matched:
-                signals.append({
-                    "type": "GROWTH",
-                    "summary": (
-                        "LinkedIn growth signal:"
-                        f" detected growth or funding evidence ({', '.join(dict.fromkeys(growth_matched))})."
-                        " The update does not identify a specific round."
-                    ),
-                    "source_url": target_url,
-                })
-        
+                signals.append(
+                    {
+                        "type": "GROWTH",
+                        "summary": (
+                            "LinkedIn growth signal:"
+                            " detected growth or funding evidence "
+                            f"({', '.join(dict.fromkeys(growth_matched))})."
+                            " The update does not identify a specific round."
+                        ),
+                        "source_url": target_url,
+                    }
+                )
+
             # Save raw posts for financial extraction
             if content:
-                candidate_fields.setdefault("additionalFields", {}).setdefault("recent_posts", []).append(content)
-                
+                candidate_fields.setdefault("additionalFields", {}).setdefault(
+                    "recent_posts", []
+                ).append(content)
+
     if signals:
         candidate_fields["signals"] = signals
 
@@ -637,23 +710,25 @@ def _map_employees_actor(
             last = _str(item.get("lastName"))
             if first or last:
                 name = f"{first or ''} {last or ''}".strip()
-                
+
         if not name:
             continue
-            
+
         current_position = item.get("currentPosition")
         title = None
         if isinstance(current_position, list) and current_position:
             title = _str(current_position[0].get("position"))
-            
+
         if not title:
             title = _str(item.get("jobTitle") or item.get("title") or item.get("headline"))
-            
+
         emails = item.get("emails")
         predicted_email = _str(item.get("email"))
         if not predicted_email and isinstance(emails, list) and emails:
-            predicted_email = _str(emails[0].get("address") if isinstance(emails[0], dict) else emails[0])
-            
+            predicted_email = _str(
+                emails[0].get("address") if isinstance(emails[0], dict) else emails[0]
+            )
+
         people.append(
             {
                 "name": name,
@@ -702,7 +777,7 @@ def _get_best_location(item: dict[str, Any]) -> dict[str, Any] | None:
                 return loc
         if isinstance(locations[0], dict):
             return locations[0]
-            
+
     hq = item.get("headquarters")
     if isinstance(hq, dict):
         return hq
@@ -712,8 +787,9 @@ def _get_best_location(item: dict[str, Any]) -> dict[str, Any] | None:
                 return loc
         if isinstance(hq[0], dict):
             return hq[0]
-            
+
     return None
+
 
 def _extract_location(item: dict[str, Any], key: str) -> str | None:
     if key == "city":
@@ -728,7 +804,7 @@ def _extract_location(item: dict[str, Any], key: str) -> str | None:
     best_loc = _get_best_location(item)
     if not best_loc:
         return None
-        
+
     if key == "street":
         return _str(best_loc.get("line1") or best_loc.get("street"))
     if key == "city":
@@ -739,7 +815,7 @@ def _extract_location(item: dict[str, Any], key: str) -> str | None:
         return _str(best_loc.get("postalCode") or best_loc.get("postcode"))
     if key == "country":
         return _str(best_loc.get("country"))
-        
+
     return _str(best_loc.get(key))
 
 

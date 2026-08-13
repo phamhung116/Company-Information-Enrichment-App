@@ -271,11 +271,54 @@ _VALID_AI_OUTPUT: dict[str, Any] = {
 }
 
 
+def _fake_field_evidence(request: AnalysisRequest) -> list[dict[str, Any]]:
+    evidence_ref = next(
+        (
+            snapshot.get("evidence_ref")
+            for snapshot in request.source_snapshots
+            if snapshot.get("evidence_ref")
+        ),
+        None,
+    )
+    evidence_refs = [evidence_ref] if evidence_ref else []
+    status = "INFERRED" if evidence_ref else "UNKNOWN"
+    confidence = 0.8 if evidence_ref else 0
+    paths = [
+        "fitScore",
+        "opportunityTypes",
+        "budgetSignal",
+        "companyStage",
+        "techStack",
+        "bantTimeline",
+        "budgetEvidence",
+        "fitNote",
+        "callBrief",
+        "background.summary",
+        "background.overview",
+        "background.businessModel",
+        "background.marketGrowth",
+        "background.techTeam",
+        "background.techLandscape",
+        "background.painPoints",
+        "background.roadmap",
+    ]
+    return [
+        {
+            "fieldPath": path,
+            "evidenceStatus": status,
+            "confidence": confidence,
+            "reason": "Deterministic fake assessment for automated testing.",
+            "evidenceRefs": evidence_refs,
+        }
+        for path in paths
+    ]
+
+
 class FakeAiAnalysisAdapter:
     """Returns a valid, deterministic AI analysis output dict."""
 
     async def analyze(self, request: AnalysisRequest) -> dict[str, Any]:
-        return dict(_VALID_AI_OUTPUT)
+        return {**_VALID_AI_OUTPUT, "fieldEvidence": _fake_field_evidence(request)}
 
 
 class FakeAiMalformedAdapter:
@@ -286,7 +329,7 @@ class FakeAiMalformedAdapter:
         return {
             "fitScore": "not-a-number",  # wrong type
             "opportunityTypes": ["STAFF_AUG", "STAFF_AUG"],  # duplicate
-            "budgetSignal": "UNKNOWN",  # not allowed per schema
+            "budgetSignal": "UNSUPPORTED",
         }
 
 
@@ -297,7 +340,11 @@ class FakeAiEmptyOpportunitiesAdapter:
     """
 
     async def analyze(self, request: AnalysisRequest) -> dict[str, Any]:
-        return {**_VALID_AI_OUTPUT, "opportunityTypes": []}
+        return {
+            **_VALID_AI_OUTPUT,
+            "opportunityTypes": [],
+            "fieldEvidence": _fake_field_evidence(request),
+        }
 
 
 class FakeAiTimeoutAdapter:

@@ -113,7 +113,7 @@ export interface OpportunityAssessment {
   analysisAttemptId: string
   fitScore: number
   opportunityTypes: string[]
-  budgetSignal: 'HIGH' | 'MEDIUM' | 'LOW'
+  budgetSignal: 'HIGH' | 'MEDIUM' | 'LOW' | 'UNKNOWN'
   companyStage: string | null
   techStack: string[]
   bantTimeline: string | null
@@ -121,6 +121,15 @@ export interface OpportunityAssessment {
   fitNote: string | null
   callBrief: string | null
   background: Record<string, string | null>
+  fieldEvidence: FieldEvidence[]
+}
+
+export interface FieldEvidence {
+  fieldPath: string
+  evidenceStatus: 'VERIFIED' | 'DETECTED' | 'INFERRED' | 'UNKNOWN'
+  confidence: number
+  reason: string
+  evidenceRefs: string[]
 }
 
 export interface CompanyDetail extends CompanySummary {

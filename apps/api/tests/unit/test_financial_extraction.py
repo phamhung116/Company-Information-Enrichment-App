@@ -1,17 +1,28 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.enrichment.merge import _build_financial_corpus_text, apply_financial_extraction
+from app.models.enums import SourceType
 from app.services.financial_extractor import (
+    _GEMINI_FINANCIAL_JSON_SCHEMA,
     FinancialExtractionResult,
     normalize_financial_extraction,
 )
-from app.models.enums import SourceType
+
+
+def test_financial_extraction_uses_provider_compatible_schema() -> None:
+    serialized = str(_GEMINI_FINANCIAL_JSON_SCHEMA)
+
+    assert "additionalProperties" not in serialized
+    assert "default" not in serialized
+    assert set(_GEMINI_FINANCIAL_JSON_SCHEMA["required"]) == set(
+        _GEMINI_FINANCIAL_JSON_SCHEMA["properties"]
+    )
 
 
 def test_normalize_financial_extraction_casts_types() -> None:
@@ -35,15 +46,18 @@ def test_normalize_financial_extraction_casts_types() -> None:
 
 
 def test_normalize_financial_extraction_rejects_invalid_schema() -> None:
-    assert normalize_financial_extraction(
-        {
-            "annualRevenueUsd": "not-a-number",
-            "totalFunding": 2500000,
-            "latestFundingRound": "Series A",
-            "latestFundingAmount": 750000,
-            "lastRaisedAt": "2024-05-17",
-        }
-    ) is None
+    assert (
+        normalize_financial_extraction(
+            {
+                "annualRevenueUsd": "not-a-number",
+                "totalFunding": 2500000,
+                "latestFundingRound": "Series A",
+                "latestFundingAmount": 750000,
+                "lastRaisedAt": "2024-05-17",
+            }
+        )
+        is None
+    )
 
 
 def test_build_financial_corpus_text_uses_website_recovery_text_only() -> None:
@@ -67,7 +81,9 @@ def test_build_financial_corpus_text_uses_website_recovery_text_only() -> None:
 
 
 @pytest.mark.asyncio
-async def test_apply_financial_extraction_updates_company_and_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_apply_financial_extraction_updates_company_and_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     company_id = uuid.uuid4()
     attempt_id = uuid.uuid4()
     company = SimpleNamespace(
@@ -83,7 +99,7 @@ async def test_apply_financial_extraction_updates_company_and_provenance(monkeyp
         id=attempt_id,
         source_type=SourceType.WEBSITE,
         request_target="https://acme.example",
-        finished_at=datetime(2026, 8, 13, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 8, 13, tzinfo=UTC),
         raw_snapshot={"recovery_text": "Acme reported $1.5M annual revenue and raised Series A."},
         normalized_snapshot={"description": "Acme builds software."},
     )
@@ -145,7 +161,7 @@ async def test_apply_financial_extraction_skips_when_company_already_has_values(
         id=uuid.uuid4(),
         source_type=SourceType.WEBSITE,
         request_target="https://acme.example",
-        finished_at=datetime(2026, 8, 13, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 8, 13, tzinfo=UTC),
         raw_snapshot={"recovery_text": "Acme reported $1.5M annual revenue."},
         normalized_snapshot={},
     )

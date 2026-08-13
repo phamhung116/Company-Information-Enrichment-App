@@ -32,6 +32,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+"app.llm_skills.opportunity_analysis" = ["SKILL.md", "references/*.md"]
+
 [tool.pytest.ini_options]
 addopts = "-q -p no:cacheprovider"
 asyncio_mode = "auto"

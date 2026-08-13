@@ -1,14 +1,14 @@
 """Add LLM_RECOVERY to provenance_origin enum.
 
-Revision ID: 0003_llm_recovery
-Revises: 0002_prototype_prompt
+Revision ID: 0005_llm_recovery
+Revises: 0004_budget_constraint
 Create Date: 2026-08-13
 """
 
 from alembic import op
 
-revision = "0003_llm_recovery"
-down_revision = "0002_prototype_prompt"
+revision = "0005_llm_recovery"
+down_revision = "0004_budget_constraint"
 branch_labels = None
 depends_on = None
 

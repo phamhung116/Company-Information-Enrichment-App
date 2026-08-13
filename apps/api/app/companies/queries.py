@@ -134,6 +134,7 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
                 "painPoints": assessment.bg_pain_points,
                 "roadmap": assessment.bg_roadmap,
             },
+            "fieldEvidence": assessment.field_evidence,
         }
 
     return CompanyDetail(

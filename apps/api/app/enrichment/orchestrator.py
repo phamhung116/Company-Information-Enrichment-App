@@ -35,20 +35,20 @@ from app.adapters.protocols import (
     FailureCode,
     LinkedInAdapter,
     NewsAdapter,
+    RecoveryAdapter,
     SourceRequest,
     SourceResult,
     WebsiteAdapter,
-    RecoveryAdapter,
 )
 from app.enrichment.merge import (
-    apply_source_merge,
     apply_financial_extraction,
+    apply_source_merge,
     persist_source_attempt_completed,
     persist_source_attempt_failed,
     persist_source_attempt_skipped,
 )
-from app.enrichment.validation import validate_company_for_recovery
 from app.enrichment.queue import ClaimedJob, finish_job_failed
+from app.enrichment.validation import validate_company_for_recovery
 from app.infrastructure.db import SessionFactory
 from app.models.enums import SourceStatus, SourceType, SourceUsage
 from app.models.tables import Company, JobSourceInput, SourceAttempt
@@ -400,6 +400,7 @@ class InitialJobOrchestrator:
     ) -> None:
         """Load COMPLETED SourceAttempt objects and run the LLM recovery pass."""
         from sqlalchemy import select
+
         from app.enrichment.recovery import run_llm_recovery
 
         rows = await session.execute(
@@ -440,7 +441,8 @@ class InitialJobOrchestrator:
     ) -> bool:
         """Validate merged company state and decide whether recovery is needed."""
         from sqlalchemy import select
-        from app.models.tables import Company, SourceAttempt
+
+        from app.models.tables import Company
 
         company_row = await session.execute(select(Company).where(Company.id == claimed.company_id))
         company = company_row.scalar_one_or_none()

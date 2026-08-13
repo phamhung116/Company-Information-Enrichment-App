@@ -60,5 +60,8 @@ def test_validate_company_for_recovery_flags_missing_and_misplaced_fields() -> N
 
     assert "annual_revenue_usd" in result.missing_fields
     assert "street" in result.missing_fields
-    assert any(issue.field_name == "annual_revenue_usd" and issue.issue_type == "MISPLACED_CANONICAL" for issue in result.issues)
+    assert any(
+        issue.field_name == "annual_revenue_usd" and issue.issue_type == "MISPLACED_CANONICAL"
+        for issue in result.issues
+    )
     assert result.needs_recovery
