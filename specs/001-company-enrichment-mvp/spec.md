@@ -4,12 +4,23 @@
 
 **Created**: 2026-08-10
 
-**Status**: Ready for Planning
+**Status**: In Progress
 
 **Input**: Backend MVP for the Company Enrichment and Opportunity App, derived from the RFP,
 project constitution, prototype flows, and reference CSV in that priority order.
 
 ## Clarifications
+
+### Session 2026-08-13 — LLM Recovery
+
+- Q: If optional LLM Recovery fails, how should the job continue? → A: Record a safe diagnostic and
+  continue to opportunity analysis because recovery is best effort.
+- Q: May recovery correct an already mapped value? → A: Yes, when the supplied crawl evidence
+  supports that the mapped value is malformed or lower quality; do not guess unsupported values.
+- Q: Does recovery receive LinkedIn evidence? → A: Yes, sanitized raw and normalized snapshots from
+  completed LinkedIn attempts are eligible evidence alongside other completed sources.
+- Q: How is recovery provenance stored? → A: Use the dedicated `LLM_RECOVERY` provenance origin; the
+  database enum must exist before a worker writes recovery provenance.
 
 ### Session 2026-08-10
 
@@ -44,6 +55,9 @@ project constitution, prototype flows, and reference CSV in that priority order.
   retry. Field origin and provenance distinguish imported and AI-generated values.
 - Additional CSV fields are backend-only in the MVP. They round-trip through the Company Detail API;
   frontend rendering is explicitly outside scope.
+- Financial extraction is a post-crawl pass over the captured Website corpus. It may populate only
+  the five canonical financial fields from validated output, records per-field provenance, and
+  reuses the same Website snapshot text on retry without refetching.
 - A successfully completed source uses `COMPLETED`; `DONE` is reserved for a successfully completed
   overall enrichment job.
 
@@ -63,6 +77,15 @@ project constitution, prototype flows, and reference CSV in that priority order.
 - A version-controlled mandatory grounding policy governs evidence use, uncertainty, source
   reliability, secret handling, and factual non-fabrication. It takes precedence over conflicting
   editable prompt text but MUST NOT add scoring criteria, weights, or fixed business conclusions.
+
+### Session 2026-08-12 — Crawler and Source Mapping
+
+- Q: May Website and LinkedIn fill a field when its preferred source is empty? → A: Yes. Apply the
+  approved precedence first, then use the other source only as a fallback and preserve provenance.
+- Q: How are variant Apify LinkedIn actor shapes normalized? → A: Prefer an address marked
+  `isHeadquarters` or `headquarter`; extract `name` or `title` from industry objects; compose a
+  contact name from `firstName` and `lastName`; prefer `currentPosition` over `headline`; and map
+  company phone and actor-provided email values when present.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -151,7 +174,8 @@ work is active, and inspect the final or partial company record.
    and sitemap expansion when available.
 8. **AC-013 / FR-012, FR-014** — **Given** an available and authorized LinkedIn access method,
    **When** LinkedIn enrichment succeeds, **Then** available company description, industry,
-   employee count, contacts, and recent-post data are normalized with LinkedIn provenance, and
+   employee count and contacts are normalized with LinkedIn provenance, recent posts are stored as
+   signals rather than canonical company fields, and
    throttling respects the job deadline instead of waiting past it.
 9. **AC-014 / FR-015** — **Given** accessible careers or public-news content containing a recent
    business or hiring signal, **When** the applicable source succeeds, **Then** the signal is stored
@@ -178,34 +202,44 @@ work is active, and inspect the final or partial company record.
     collections remain available. For an AI field with saved evidence, activating its verification
     control reveals status, confidence, reason, and resolvable cited sources without changing the
     approved section order; legacy fields without saved evidence do not fabricate a verification.
-13. **AC-036 / FR-013, FR-014, FR-015, FR-016, FR-033** — **Given** multiple sources return different
+13. **AC-045 / FR-012, FR-013, FR-021, FR-033** — **Given** a Website crawl completes and its captured
+    corpus contains public financial evidence, **When** the post-crawl financial pass runs, **Then**
+    canonical financial values are populated only from validated extraction output, every populated
+    value has provenance, retry uses the saved Website corpus without refetching, and failure does
+    not remove or corrupt successful source, contact, signal, or AI data.
+14. **AC-036 / FR-013, FR-014, FR-015, FR-016, FR-033** — **Given** multiple sources return different
     values for an overlapping field, **When** the company record is resolved, **Then** website data
     is canonical for company contact, description, and technology fields; LinkedIn data is canonical
-    for industry, employee count, contacts, and recent posts; careers and news write only signals; AI
+    for industry, employee count, and contacts; LinkedIn posts, careers, and news write signals; AI
     writes only AI assessment and synthesized-context fields; a non-preferred source supplies a value
     only when the preferred source has none; and provenance from every contributing source remains
     available.
-14. **AC-038 / FR-017, FR-020, FR-031** — **Given** source collection succeeded but AI reached
+15. **AC-038 / FR-017, FR-020, FR-031** — **Given** source collection succeeded but AI reached
     terminal failure after automatic retries, **When** an authenticated user requests AI-only retry,
     **Then** a new AI analysis attempt is created against the same job and successful source
     snapshots and the same immutable prompt snapshot already captured by that job, no data source is
     refetched, the failed attempt remains in history, and only valid new output is promoted.
-15. **AC-039 / FR-017, FR-020** — **Given** a manual AI-only retry and a previously valid assessment,
+16. **AC-039 / FR-017, FR-020** — **Given** a manual AI-only retry and a previously valid assessment,
     **When** the new AI attempt fails, **Then** the failed attempt and safe reason are observable while
     the previously valid assessment remains active and no source or canonical value is changed.
-16. **AC-040 / FR-017, FR-031, FR-033** — **Given** a child failed-source retry job produces useful
+17. **AC-040 / FR-017, FR-031, FR-033** — **Given** a child failed-source retry job produces useful
     new source data, **When** analysis over reused successful snapshots plus the new snapshot returns
     valid structured output, **Then** canonical values change only under the approved precedence
     rules, the new assessment is promoted atomically, and original job data and provenance remain.
-17. **AC-041 / FR-017, FR-031** — **Given** a child failed-source retry job whose selected sources all
+18. **AC-041 / FR-017, FR-031** — **Given** a child failed-source retry job whose selected sources all
     fail, produce no useful new data, or whose required re-analysis fails, **When** the child job
     terminates, **Then** the prior canonical data and assessment remain active and every retry source
     and AI attempt remains queryable for audit.
-18. **AC-042 / FR-014, FR-016** — **Given** multiple workers can issue LinkedIn requests, **When**
+19. **AC-042 / FR-014, FR-016** — **Given** multiple workers can issue LinkedIn requests, **When**
     LinkedIn collection runs, **Then** PostgreSQL-coordinated throttling enforces the configured shared
     maximum concurrency and minimum request interval, honors a valid `Retry-After` after HTTP 429,
     stops at the configured retry limit, and exhausts only the LinkedIn source without changing other
     successful source data.
+20. **AC-046 / FR-016.1** — **Given** completed source snapshots and missing or malformed canonical
+    fields, **When** optional LLM Recovery runs, **Then** it receives sanitized raw and normalized
+    evidence, persists only schema-valid supported values with `LLM_RECOVERY` provenance, and may
+    correct an existing mapped value only from that evidence; if recovery fails, the safe failure is
+    logged and opportunity analysis continues without discarding any source data.
 
 ---
 
@@ -283,6 +317,9 @@ verify company and contact detail responses.
    is retrieved, **Then** each source includes its address or identifier, source type, WAITING,
    CRAWLING, COMPLETED, FAILED, or SKIPPED status as applicable, and non-secret failure detail when
    failed.
+6. **AC-047 / FR-022** — **Given** a company has recent signals, **When** Company Detail is displayed,
+   **Then** every signal card shows its type and observation date, its summary, and its source URL
+   when available; when no signals exist, the approved empty state remains visible.
 
 ---
 
@@ -437,7 +474,8 @@ company seeds into traceable company intelligence and a structured assessment of
   domain for about/careers-style pages and MAY fall back to a headless browser when the page is
   heavily client-rendered or otherwise sparse.
 - **FR-014**: LinkedIn enrichment MUST collect available company description, employee count,
-  industry, contacts, and recent posts using authorized access. It MUST apply rate limiting, retries,
+  industry, contacts, and actor-provided recent posts using authorized access; recent posts MUST be
+  stored as signals rather than canonical company fields. It MUST apply rate limiting, retries,
   and explicit handling of blocked access. LinkedIn outbound concurrency and minimum request interval
   MUST be configurable and shared across workers, with defaults of one concurrent request and five
   seconds between request starts. HTTP 429 MUST honor a valid `Retry-After`; automatic attempts MUST
@@ -447,6 +485,11 @@ company seeds into traceable company intelligence and a structured assessment of
   careers and public-news sources and retain their source provenance.
 - **FR-016**: A source failure MUST be recorded independently and MUST NOT discard or overwrite data
   successfully saved from another source.
+- **FR-016.1**: After source merge, the system MAY run best-effort LLM Recovery over sanitized raw and
+  normalized snapshots from completed sources, including LinkedIn. Recovery MAY fill a missing
+  canonical field or correct a mapped value only when the supplied evidence supports the change,
+  MUST record changed fields with `LLM_RECOVERY` provenance, and MUST NOT block subsequent opportunity
+  analysis when recovery times out, reaches quota, returns invalid output, or otherwise fails.
 - **FR-017**: The system MUST allow authenticated failed-source and AI-only retries while retaining
   prior successful data and attempt history. Retrying sources from any terminal job, including a DONE
   job with optional FAILED sources, MUST create a child job linked to the original; the original job
@@ -496,7 +539,9 @@ company seeds into traceable company intelligence and a structured assessment of
   evidence, the user MUST be able to open the verification status, confidence, reason, and cited
   source links without changing the approved Company Detail section order.
 - **FR-022**: Company detail MUST include source outcomes, recent signals, and contacts associated
-  with the company.
+  with the company. The Company Detail UI MUST render each signal as a compact card containing its
+  type and observation date, summary, and source URL when available, while preserving an empty state
+  when no signals exist.
 - **FR-023**: Contact detail MUST include name, title, LinkedIn when available, predicted email when
   available and explicitly marked as predicted, and decision-making role when available.
 - **FR-024**: The system MUST allow authenticated retrieval, editing, saving, and restoration of the
@@ -608,17 +653,18 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
 | FR-009 | AC-021 |
 | FR-010 | AC-020, AC-022, AC-035 |
 | FR-011 | AC-008, AC-009, AC-037, AC-040, AC-041 |
-| FR-012 | AC-010, AC-012, AC-013, AC-030 |
-| FR-013 | AC-012 |
+| FR-012 | AC-010, AC-012, AC-013, AC-030, AC-045 |
+| FR-013 | AC-012, AC-045 |
 | FR-014 | AC-013, AC-042 |
 | FR-015 | AC-014 |
 | FR-016 | AC-010, AC-042 |
+| FR-016.1 | AC-046 |
 | FR-017 | AC-011, AC-038, AC-039, AC-040, AC-041 |
 | FR-018 | AC-015, AC-016, AC-027 |
 | FR-019 | AC-015, AC-026, AC-043 |
 | FR-020 | AC-016, AC-038, AC-039 |
-| FR-021 | AC-017, AC-023, AC-024, AC-026 |
-| FR-022 | AC-017, AC-037 |
+| FR-021 | AC-017, AC-023, AC-024, AC-026, AC-045 |
+| FR-022 | AC-017, AC-037, AC-047 |
 | FR-023 | AC-025 |
 | FR-024 | AC-027, AC-028 |
 | FR-025 | AC-023, AC-024, AC-043 |
@@ -629,7 +675,7 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
 | FR-030 | AC-033 |
 | FR-031 | AC-008, AC-022, AC-038, AC-040, AC-041 |
 | FR-032 | AC-034 |
-| FR-033 | AC-036, AC-040 |
+| FR-033 | AC-036, AC-040, AC-045 |
 | FR-034 | AC-044 |
 
 ### Key Entities *(include if feature involves data)*
@@ -718,6 +764,9 @@ authorize or require Apollo API integration.
   local-only prompt persistence, guesses decision role from titles, and accepts arbitrary login data.
   These simulations are not backend business rules. Only RFP-supported contact fields, real
   authentication, and persistent prompt behavior are specified.
+- **CF-008 — LLM Recovery provenance enum**: Recovery writes use the dedicated
+  `provenance_origin` value `LLM_RECOVERY`. The database enum must include it before recovery can
+  persist changes. Recovery remains best effort and its failure does not fail opportunity analysis.
 
 ### Dependencies
 
@@ -733,8 +782,7 @@ authorize or require Apollo API integration.
 - Multiple roles, permissions administration, team management, and billing.
 - OAuth or other social sign-in.
 - Large-scale rotating proxies or LinkedIn account farms; the RFP expects one account or API key.
-- A mobile application, Company Detail frontend, Additional Information UI, and delivery of the
-  frontend prototype.
+- A mobile application and an Additional Information UI for generic CSV fields.
 - Manual editing of individual enriched company fields.
 - Company editing. Company deletion is limited to the explicitly confirmed single/bulk workflow in
   FR-034 and AC-044.
@@ -768,9 +816,15 @@ authorize or require Apollo API integration.
    AI assessment/context content. The application enforces only the structured contract, preserves
    provider output without substituting fixed conclusions, and bounds synthesized summaries to keep
    them concise.
+8. **Q8 — LinkedIn actor-shape mapping**: Variant actor fields are normalized into supported
+   canonical fields when applicable and otherwise retained as flat `additionalFields`; preferred
+   sources still win and fallback occurs only when the preferred value is absent.
+9. **Q9 — Best-effort LLM Recovery**: Recovery may fill or evidence-correct canonical values using
+   completed sanitized source snapshots, records `LLM_RECOVERY` provenance, and never prevents
+   opportunity analysis when the recovery call fails.
 
-Q1–Q6 were approved by the user on 2026-08-10. Q7 and the evidence-grounded AI UNKNOWN budget
-clarification were approved on 2026-08-12.
+Q1–Q6 were approved by the user on 2026-08-10. Q7, Q8, and the evidence-grounded AI UNKNOWN budget
+clarification were approved on 2026-08-12. Q9 was merged from the approved 2026-08-13 recovery work.
 
 ## Success Criteria *(mandatory)*
 

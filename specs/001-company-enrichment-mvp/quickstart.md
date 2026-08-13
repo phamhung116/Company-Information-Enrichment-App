@@ -1,6 +1,6 @@
-# Quickstart: Company Enrichment Backend MVP
+# Quickstart: Company Enrichment MVP
 
-This is the planned run/verification contract; application code is not created by planning.
+This is the current run/verification contract for the API, worker, and existing web client in the monorepo.
 
 ## 1. Prerequisites
 
@@ -37,6 +37,7 @@ curl.exe -i http://localhost:8000/health/ready
 ```
 
 Expected ready response: HTTP 200 with `{"status":"ready"}`. If PostgreSQL/queue coordination is unavailable, readiness returns the common problem body with HTTP 503.
+The web client runs from the same Compose stack and consumes the backend contract for list, detail, contact, import, create, and prompt settings flows.
 
 ## 4. Automated verification
 
@@ -98,13 +99,25 @@ Expected: successful source snapshots are reused; source adapter call counts do 
 
 Expected: parent remains DONE; Website/LinkedIn appear as REUSED and are not refetched; only News receives a new attempt. Useful new News data triggers AI using reused plus new snapshots and promotes only valid output. No useful data returns child `DONE/NO_CHANGE` because the valid baseline remains active; failure returns child FAILED. In both cases old canonical data/assessment remain unchanged. A child without a valid baseline cannot use `NO_CHANGE` to become DONE.
 
-### CSV preview and backend-only additional fields
+### CSV preview and additional fields
 
 1. Preview a CSV containing valid, invalid, duplicate, known extra, `apolloLists;`, and an unknown `futureColumn`.
 2. Confirm the preview.
 3. Fetch created Company Detail.
 
-Expected: only VALID rows create PENDING companies. Known/unknown values round-trip in `additionalFields`; `apolloLists;` returns only as `apolloLists`; a row with no extras returns `{}`. No frontend rendering is required.
+Expected: only VALID rows create PENDING companies. Known/unknown values round-trip in `additionalFields`; `apolloLists;` returns only as `apolloLists`; a row with no extras returns `{}`. Generic rendering of `additionalFields` in the frontend is outside the MVP.
+
+### Financial extraction and best-effort LLM Recovery
+
+1. Run enrichment against fake completed Website and LinkedIn snapshots that contain a supported
+   financial value plus one missing canonical field.
+2. Inspect the company, field provenance, adapter counters, and subsequent AI-analysis attempt.
+3. Repeat with recovery returning invalid JSON or raising a provider error.
+
+Expected: the financial pass uses saved Website corpus text and writes only validated financial
+fields with Website provenance. Recovery receives sanitized completed-source evidence and any
+accepted change uses `LLM_RECOVERY` provenance. Neither pass refetches sources. A recovery failure
+records a safe diagnostic and opportunity analysis still runs with the successfully collected data.
 
 ### Shared LinkedIn throttling
 

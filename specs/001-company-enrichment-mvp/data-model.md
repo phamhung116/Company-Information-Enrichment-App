@@ -229,7 +229,7 @@ A manual AI-only retry adds an attempt to the relevant job and reuses its succes
 |---|---|
 | `id`, `company_id` | UUID PK / FK |
 | `field_name` | canonical field identifier |
-| `origin` | `IMPORTED | WEBSITE | LINKEDIN | CAREERS | NEWS | AI` |
+| `origin` | `IMPORTED | WEBSITE | LINKEDIN | CAREERS | NEWS | AI | LLM_RECOVERY` |
 | `source_attempt_id`, `analysis_attempt_id`, `import_row_id` | exactly the applicable nullable origin reference |
 | `source_url`, `observed_at`, `confidence` | nullable evidence metadata |
 
@@ -241,7 +241,7 @@ Contains company FK, name, title, LinkedIn URL, predicted email and prediction m
 
 ### `signals`
 
-Contains company FK, signal type, event date, content, verification state, source URL, source attempt FK, and timestamps. Careers/news write signals; LinkedIn recent posts may be represented as LINKEDIN-provenance signals.
+Contains company FK, signal type, event date, content, verification state, source URL, source attempt FK, and timestamps. LinkedIn posts and Careers/News results write signals.
 
 ## Opportunity Assessments and Output Mapping
 

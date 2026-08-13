@@ -273,9 +273,7 @@ async def test_gemini_adapter_requests_structured_json(
             "fitScore", "opportunityTypes", "budgetSignal", "callBrief"
         ),
     }
-    generate_content = AsyncMock(
-        return_value=SimpleNamespace(text=json.dumps(response))
-    )
+    generate_content = AsyncMock(return_value=SimpleNamespace(text=json.dumps(response)))
     client = SimpleNamespace(
         aio=SimpleNamespace(
             models=SimpleNamespace(generate_content=generate_content),
@@ -292,11 +290,11 @@ async def test_gemini_adapter_requests_structured_json(
         prompt_snapshot="Analyze only supported evidence.",
         prompt_version=1,
         source_snapshots=[
-                {
-                    "evidence_ref": "source-attempt:test",
-                    "source_type": "WEBSITE",
-                    "normalized_data": {"name": "Acme"},
-                }
+            {
+                "evidence_ref": "source-attempt:test",
+                "source_type": "WEBSITE",
+                "normalized_data": {"name": "Acme"},
+            }
         ],
     )
 

@@ -47,5 +47,9 @@
 - Validation iteration 7 completed after the approved 2026-08-12 grounding clarification: mandatory
   evidence policy, source reliability, field-level verification references, valid AI UNKNOWN budget,
   and click/keyboard evidence disclosure were added without defining criteria or scoring weights.
+- Validation iteration 8 completed after the LinkedIn actor-shape clarification: company-profile
+  output keys like `employeeCountFormatted`, `companySizeBucket`, `followersCompact`,
+  `addressLocality`, `addressCountry`, `websiteUrl`, and `founded` are now specified for canonical
+  or flat `additionalFields` mapping.
 - AC-023/AC-024 are backend-only and have no frontend or generic-UI dependency.
 - All checklist items pass; the specification is ready for consistency analysis.

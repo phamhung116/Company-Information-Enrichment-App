@@ -14,7 +14,7 @@ from app.companies.schemas import (
     SourceAttemptResponse,
 )
 from app.enrichment.normalize import field_status_snapshot
-from app.models.enums import EnrichmentStatus, SourceUsage
+from app.models.enums import EnrichmentStatus, SourceType, SourceUsage
 from app.models.tables import (
     Company,
     Contact,
@@ -87,6 +87,7 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
             select(Contact).where(Contact.company_id == company.id).order_by(Contact.created_at)
         )
     ).all()
+    contact_source_types = {attempt.id: attempt.source_type for attempt, _usage in source_rows}
     signals = (
         await session.scalars(
             select(Signal).where(Signal.company_id == company.id).order_by(Signal.created_at)
@@ -165,6 +166,7 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
                 else None,
                 linkedin_url=contact.linkedin_url,
                 decision_making_role=contact.decision_making_role,
+                source=_contact_source_label(contact_source_types.get(contact.source_attempt_id)),
             )
             for contact in contacts
         ],
@@ -191,6 +193,11 @@ async def get_contact(
     )
     if contact is None:
         raise AppProblem(404, "CONTACT_NOT_FOUND", "Not found", "Contact not found.")
+    source_type = None
+    if contact.source_attempt_id is not None:
+        source_type = await session.scalar(
+            select(SourceAttempt.source_type).where(SourceAttempt.id == contact.source_attempt_id)
+        )
     return ContactResponse(
         id=contact.id,
         name=contact.name,
@@ -199,4 +206,16 @@ async def get_contact(
         email_kind="PREDICTED" if contact.predicted_email and contact.is_email_predicted else None,
         linkedin_url=contact.linkedin_url,
         decision_making_role=contact.decision_making_role,
+        source=_contact_source_label(source_type),
     )
+
+
+def _contact_source_label(source_type: SourceType | None) -> str | None:
+    if source_type is None:
+        return None
+    return {
+        SourceType.WEBSITE: "Website",
+        SourceType.LINKEDIN: "LinkedIn",
+        SourceType.CAREERS: "Careers",
+        SourceType.NEWS: "News",
+    }.get(source_type)

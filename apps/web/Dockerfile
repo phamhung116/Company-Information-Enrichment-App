@@ -3,6 +3,7 @@ FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
+COPY index.html nginx.conf tsconfig.json tsconfig.app.json tsconfig.node.json eslint.config.js vite.config.ts ./
 COPY . .
 RUN npm run build
 

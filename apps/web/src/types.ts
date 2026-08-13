@@ -96,6 +96,7 @@ export interface Contact {
   emailKind: string | null
   linkedinUrl: string | null
   decisionMakingRole: string | null
+  source?: string | null
 }
 
 export interface Signal {

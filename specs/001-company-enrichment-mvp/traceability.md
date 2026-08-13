@@ -4,6 +4,8 @@
 
 `Complete` means the approved behavior has explicit design/contract representation, an implementation task, and at least one automated test task/target. It does not claim application code is already implemented. No criterion is Partial, Unresolved, Incomplete, dependency-order incorrect, blocked by a later story, or dependent on frontend rendering.
 
+Code reality note: some task IDs in `tasks.md` have already been implemented in the repository even if they were still marked pending before this cleanup. In particular, prompt foundation (`T016`/`T017`) and the frontend client exist in code, while `T033` and `T040` remain pending as of this pass.
+
 ## Acceptance-Criteria Coverage
 
 | AC | Design / contract | Implementation task(s) | Automated test task / target | Status |
@@ -52,6 +54,9 @@
 | AC-042 | global LinkedIn throttle/429/isolation | T018, T032, T035 | T029 `test_shared_throttle_429_exhaustion_isolation` | Complete |
 | AC-043 | imported vs AI budget origin and valid AI UNKNOWN | T036, T043, T050 | T027/T041/T042 `test_unknown_ai_budget_is_valid_when_evidence_is_absent`, `test_budget_origin_and_unknown_boundary` | Complete |
 | AC-044 | bulk-delete OpenAPI/company lifecycle | T064–T066 | T066 `test_bulk_delete_companies_and_their_enrichment_history`, `test_bulk_delete_is_atomic_and_rejects_active_enrichment`, CompanyListPage confirmation/cancellation tests | Complete |
+| AC-045 | Website-corpus financial extraction/provenance | T070 | T071 `test_financial_extraction` unit/integration suite | Complete |
+| AC-046 | best-effort evidence-backed LLM Recovery/provenance | T072 | T073 `test_recovery` and Gemini recovery-schema tests | Complete |
+| AC-047 | Company Detail signal cards/empty state | T067 | T068 CompanyDetail signal rendering and empty-state tests | Complete |
 
 For AC-023 and AC-024: **Covered by backend contract and round-trip tests; frontend rendering is explicitly outside the MVP scope.** There is no generic UI dependency or unresolved UI status.
 
@@ -105,8 +110,10 @@ For AC-023 and AC-024: **Covered by backend contract and round-trip tests; front
 | CSV and generic extras | FR-007–FR-010, FR-025 | T041–T047, T049–T050 |
 | Immutable async state/retries | FR-011/016/017/031 | T013, T025–T026, T035, T037–T040 |
 | Adapters/source precedence | FR-012–FR-016, FR-033 | T011, T018, T028–T035 |
+| Financial extraction and best-effort recovery | FR-012–FR-016.1, FR-021, FR-033 | T070–T073 |
 | AI/prompt/mapping | FR-018–FR-020, FR-024 | T016–T017, T027, T036, T053–T056 |
 | Detail/contact | FR-021–FR-023 | T048–T052 |
+| Signal-card presentation | FR-022 | T067–T068 |
 | Confirmed company deletion | FR-034 | T064–T066 |
 | Errors/security/Compose/testing | FR-026–FR-030 | T057–T063 |
 

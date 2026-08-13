@@ -119,7 +119,7 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
       </section>
 
       <FieldGrid title="Liên hệ & mạng xã hội" items={contactAndSocialInfo(fields)} />
-      <FieldGrid title="Quy mô & phân loại" items={scaleAndClassificationInfo(fields)} />
+      <FieldGrid title="Quy mô & phân loại" items={scaleAndClassificationInfo(fields, company.additionalFields)} />
       <FieldGrid title="Tài chính" items={financialInfo(fields)} />
       <FieldGrid title="Đánh giá AI" items={aiAssessmentInfo(fields, assessment, company.sources)} />
       <FieldGrid title="Bối cảnh (AI tổng hợp)" items={backgroundInfo(fields, assessment, company.sources)} columns={1} />
@@ -127,7 +127,31 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
       <div className="detail-split">
         <section className="card detail-section">
           <h2>Tín hiệu gần đây</h2>
-          {company.signals.length ? <div className="signal-list">{company.signals.map((signal) => <div className="signal-item" key={signal.id}><span>{signal.type}</span><p>{signal.summary}</p></div>)}</div> : <p className="empty-inline">Chưa có tín hiệu được thu thập.</p>}
+          {company.signals.length ? (
+            <div className="signal-list">
+              {company.signals.map((signal) => (
+                <article className="signal-card" key={signal.id}>
+                  <div className="signal-card-head">
+                    <strong>{signal.type}</strong>
+                    <span>{formatSignalDate(signal.observedAt)}</span>
+                  </div>
+                  <p className="signal-card-summary">{signal.summary}</p>
+                  <div className="signal-card-source">
+                    <span className="field-label">Source</span>
+                    {signal.sourceUrl ? (
+                      <a href={signal.sourceUrl} target="_blank" rel="noreferrer">
+                        {shortUrl(signal.sourceUrl)}
+                      </a>
+                    ) : (
+                      <span className="missing-value" aria-label="Chưa có nguồn">—</span>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="empty-inline">Chưa có tín hiệu được thu thập.</p>
+          )}
         </section>
         <section className="card detail-section">
           <h2>Người liên hệ</h2>
@@ -152,9 +176,9 @@ function contactAndSocialInfo(f: CanonicalCompanyFields) {
   ]
 }
 
-function scaleAndClassificationInfo(f: CanonicalCompanyFields) {
+function scaleAndClassificationInfo(f: CanonicalCompanyFields, additionalFields: Record<string, unknown>) {
   return [
-    { label: 'Ngành', value: f.industry }, { label: 'Nhân sự', value: formatNumber(f.employeeCount) },
+    { label: 'Ngành', value: f.industry }, { label: 'Nhân sự', value: employeeCountValue(f.employeeCount, additionalFields) },
     { label: 'Năm thành lập', value: f.foundedYear }, { label: 'SIC codes', value: join(f.sicCodes) },
     { label: 'NAICS codes', value: join(f.naicsCodes) }, { label: 'Công ty mẹ', value: f.parentCompanyName },
     { label: 'Từ khoá', value: join(f.keywords) }, { label: 'Công nghệ (phát hiện)', value: join(f.technologies) },
@@ -270,6 +294,13 @@ function join(value: string[] | null): string | null { return value?.join(', ') 
 function formatNumber(value: number | null): string | null { return value === null ? null : value.toLocaleString('vi-VN') }
 function formatMoney(value: number | null): string | null { return value === null ? null : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value) }
 function formatDate(value: string): string { return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(new Date(value)) }
+function formatSignalDate(value: string): string { return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(new Date(value)) }
 function initials(value: string): string { return value.split(/\s+/).filter(Boolean).slice(-2).map((part) => part[0]?.toUpperCase()).join('') }
 function sourceLabel(value: string): string { return ({ WEBSITE: 'Website', LINKEDIN: 'LinkedIn', CAREERS: 'Tuyển dụng', NEWS: 'Tin tức' } as Record<string, string>)[value] || value }
 function opportunityLabel(value: string): string { return ({ STAFF_AUG: 'Staff augmentation', AI_PLATFORM: 'AI platform', PROJECT_BASED: 'Project-based', SOLUTION_PARTNER: 'Solution partner' } as Record<string, string>)[value] || value }
+
+function employeeCountValue(employeeCount: number | null, additionalFields: Record<string, unknown>): string | null {
+  if (employeeCount !== null) return employeeCount.toLocaleString('vi-VN')
+  const formatted = additionalFields?.employeeCountFormatted
+  return typeof formatted === 'string' && formatted.trim() ? formatted : null
+}

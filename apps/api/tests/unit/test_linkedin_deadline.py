@@ -1,13 +1,11 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 
-from unittest.mock import AsyncMock
-
-from app.adapters.protocols import FailureCode, failed_result
 from app.adapters.linkedin import ApifyLinkedInAdapter
-from app.adapters.protocols import SourceRequest
+from app.adapters.protocols import FailureCode, SourceRequest, failed_result
 from app.infrastructure.settings import Settings
 from app.models.enums import SourceType
 
@@ -18,7 +16,7 @@ def _make_request(seconds: int) -> SourceRequest:
         company_id=uuid.uuid4(),
         source_type=SourceType.LINKEDIN,
         target="https://www.linkedin.com/company/minimax-ai/",
-        deadline=datetime.now(tz=timezone.utc) + timedelta(seconds=seconds),
+        deadline=datetime.now(tz=UTC) + timedelta(seconds=seconds),
     )
 
 
@@ -59,7 +57,7 @@ async def test_linkedin_continues_after_non_terminal_actor_failure(monkeypatch: 
                 SourceType.LINKEDIN,
                 failure_code=FailureCode.SOURCE_NO_DATA,
                 failure_detail="No company profile data.",
-                observed_at=datetime.now(tz=timezone.utc),
+                observed_at=datetime.now(tz=UTC),
             )
         if actor.kind == "posts":
             return (

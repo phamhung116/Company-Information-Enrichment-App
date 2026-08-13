@@ -29,6 +29,7 @@ class DataOrigin(StrEnum):
     CAREERS = "CAREERS"
     NEWS = "NEWS"
     AI = "AI"
+    LLM_RECOVERY = "LLM_RECOVERY"
 
 
 class ImportStatus(StrEnum):

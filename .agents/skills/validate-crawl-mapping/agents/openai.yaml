@@ -1,0 +1,3 @@
+display_name: "Validate Crawl Mapping"
+short_description: "Verify crawled company data matches the Company Enrichment schema."
+default_prompt: "Validate crawled or database-backed company records against the Company Enrichment schema. Check canonical field placement, additionalFields preservation, enum and type correctness, and contract violations without inventing missing data."

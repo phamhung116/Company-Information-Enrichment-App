@@ -4,7 +4,6 @@ The adapter uses a shared throttle, then runs a configurable set of Apify
 actors against the same LinkedIn company URL:
 
 - company profile actor: firmographics, description, HQ, followers, size
-- posts actor: recent posts and engagement signals
 - employees actor: employee / people enrichment
 
 Results are merged before the normalize layer and then converted into a
@@ -40,6 +39,30 @@ logger = logging.getLogger("company_enrichment.adapters.linkedin")
 _SOURCE_TYPE = SourceType.LINKEDIN
 _APIFY_BASE_URL = "https://api.apify.com/v2"
 _TERMINAL_RUN_STATUSES = {"SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"}
+_APIFY_ERROR_BODY_LIMIT = 2000
+
+_HIRING_SIGNAL_PHRASES = (
+    "we're hiring",
+    "we are hiring",
+    "we're looking for",
+    "join our team",
+    "open roles",
+    "open positions",
+    "careers",
+    "jobs",
+    "tuyển dụng",
+    "cơ hội việc làm",
+    "vị trí đang mở",
+    "gia nhập đội ngũ",
+)
+_GROWTH_SIGNAL_PHRASES = (
+    "raised",
+    "series a",
+    "series b",
+    "funding",
+    "mở rộng",
+    "khai trương",
+)
 
 
 @dataclass(frozen=True)
@@ -232,12 +255,16 @@ class ApifyLinkedInAdapter:
 
             merged = _merge_actor_payloads(results)
             merged = normalize_crawl_payload(merged, source_type=_SOURCE_TYPE)
-
-            if not any(merged.get(k) for k in ("name", "description", "industry", "employee_count")):
+            if not any(
+                merged.get(k) for k in ("name", "description", "industry", "employee_count")
+            ):
                 return failed_result(
                     _SOURCE_TYPE,
                     failure_code=FailureCode.SOURCE_NO_DATA,
-                    failure_detail=f"LinkedIn actors returned no useful company data. Failures: {failures}",
+                    failure_detail=(
+                        "LinkedIn actors returned no useful company data. "
+                        f"Failures: {failures}"
+                    ),
                     observed_at=datetime.now(tz=UTC),
                 )
 
@@ -285,7 +312,9 @@ class ApifyLinkedInAdapter:
                 observed_at=datetime.now(tz=UTC),
             )
 
-        return await self._fetch_dataset(client, headers, run_id=run_id, request=request, actor=actor)
+        return await self._fetch_dataset(
+            client, headers, run_id=run_id, request=request, actor=actor
+        )
 
     async def _create_run(
         self,
@@ -320,22 +349,39 @@ class ApifyLinkedInAdapter:
                 failure_detail="Apify API token rejected.",
                 observed_at=datetime.now(tz=UTC),
             )
-        if response.status_code == 429:
+        if response.status_code >= 400:
+            error_detail = _summarize_response_body(response)
+            logger.warning(
+                "linkedin_apify_run_create_failed",
+                extra={
+                    "actor_id": actor_id,
+                    "status_code": response.status_code,
+                    "response_body": error_detail,
+                },
+            )
+            if response.status_code == 429:
+                return failed_result(
+                    _SOURCE_TYPE,
+                    failure_code=FailureCode.SOURCE_RATE_LIMITED,
+                    failure_detail="Apify returned HTTP 429 when creating run.",
+                    observed_at=datetime.now(tz=UTC),
+                    retry_after_seconds=_parse_retry_after(response),
+                )
+            if response.status_code >= 500:
+                return failed_result(
+                    _SOURCE_TYPE,
+                    failure_code=FailureCode.SOURCE_UNAVAILABLE,
+                    failure_detail=f"Apify returned HTTP {response.status_code} when creating run.",
+                    observed_at=datetime.now(tz=UTC),
+                )
             return failed_result(
                 _SOURCE_TYPE,
-                failure_code=FailureCode.SOURCE_RATE_LIMITED,
-                failure_detail="Apify returned HTTP 429 when creating run.",
-                observed_at=datetime.now(tz=UTC),
-                retry_after_seconds=_parse_retry_after(response),
-            )
-        if response.status_code >= 500:
-            return failed_result(
-                _SOURCE_TYPE,
-                failure_code=FailureCode.SOURCE_UNAVAILABLE,
-                failure_detail=f"Apify returned HTTP {response.status_code} when creating run.",
+                failure_code=FailureCode.SOURCE_PARSE_FAILED,
+                failure_detail=(
+                    f"Apify returned HTTP {response.status_code} when creating run. {error_detail}"
+                ),
                 observed_at=datetime.now(tz=UTC),
             )
-
         try:
             data = response.json()
             return str(data["data"]["id"])
@@ -448,7 +494,9 @@ class ApifyLinkedInAdapter:
                 async with session.begin():
                     await self._throttle.release(session, attempt_id=attempt_id)
         except Exception:
-            logger.exception("linkedin_throttle_release_error", extra={"attempt_id": str(attempt_id)})
+            logger.exception(
+                "linkedin_throttle_release_error", extra={"attempt_id": str(attempt_id)}
+            )
 
     @staticmethod
     def _build_actor_configs(settings: Settings) -> list[LinkedInActorConfig]:
@@ -479,63 +527,26 @@ def _map_actor_output(
     items: list[dict[str, Any]], *, actor: LinkedInActorConfig, target_url: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if actor.kind == "posts":
-        return _map_posts_output(items, target_url=target_url)
+        return _map_posts_actor(items, target_url=target_url)
     if actor.kind == "employees":
-        return _map_employees_output(items, target_url=target_url)
-    return _map_company_output(items[0], target_url=target_url)
+        return _map_employees_actor(items, target_url=target_url)
+    return _map_company_profile_actor(items[0], target_url=target_url)
 
 
-def _map_company_output(item: dict[str, Any], *, target_url: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    raw_linkedin = item.get("linkedinUrl") or item.get("url") or target_url
-    try:
-        linkedin_url = normalize_linkedin_url(raw_linkedin) or target_url
-    except Exception:
-        linkedin_url = target_url
-
-    candidate_fields: dict[str, Any] = {
-        "name": _str(item.get("name") or item.get("companyName")),
-        "linkedin": linkedin_url,
-        "description": _str(item.get("description") or item.get("about")),
-        "industry": _extract_first(item.get("industries") or item.get("industry")),
-        "employee_count": _int(item.get("employeeCount") or item.get("staffCount")),
-        "founded_year": _int(
-            item.get("foundedOn", {}).get("year")
-            if isinstance(item.get("foundedOn"), dict)
-            else item.get("foundedYear")
-        ),
-        "website": _str(item.get("companyPageUrl") or item.get("website")),
-        "city": _extract_location(item, "city"),
-        "country": _extract_location(item, "country"),
-        "additionalFields": {
-            "linkedinFollowers": _int(item.get("followerCount")),
-            "hq": item.get("headquarters"),
-            "companyType": _str(item.get("companyType")),
-            "specialities": _normalize_string_list(item.get("specialities")),
-            "similarCompanies": item.get("similarCompanies"),
-        },
-    }
-
-    evidence = {
-        "source_url": target_url,
-        "follower_count": _int(item.get("followerCount")),
-        "headquarters": item.get("headquarters"),
-        "company_type": _str(item.get("companyType")),
-        "specialities": _normalize_string_list(item.get("specialities")),
-    }
-    return candidate_fields, evidence
-
-
-def _map_posts_output(items: list[dict[str, Any]], *, target_url: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    posts = []
-    signals = []
+def _map_posts_actor(
+    items: list[dict[str, Any]], *, target_url: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    posts: list[dict[str, Any]] = []
+    signals: list[dict[str, Any]] = []
     for item in items:
         content = _str(item.get("content") or item.get("text"))
         if not content:
             continue
+        posted_at = item.get("postedAt") or item.get("timestamp")
         posts.append(
             {
                 "content": content,
-                "postedAt": item.get("postedAt") or item.get("timestamp"),
+                "postedAt": posted_at,
                 "reactionCount": item.get("reactionCount"),
                 "commentCount": item.get("commentCount"),
                 "repostCount": item.get("repostCount"),
@@ -548,7 +559,8 @@ def _map_posts_output(items: list[dict[str, Any]], *, target_url: str) -> tuple[
             {
                 "type": "LINKEDIN_POST",
                 "content": content,
-                "observed_at": item.get("postedAt") or item.get("timestamp"),
+                "event_date": posted_at,
+                "source_url": target_url,
             }
         )
 
@@ -562,23 +574,182 @@ def _map_posts_output(items: list[dict[str, Any]], *, target_url: str) -> tuple[
     )
 
 
-def _map_employees_output(items: list[dict[str, Any]], *, target_url: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def _map_company_profile_actor(
+    item: dict[str, Any], *, target_url: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    raw_linkedin = item.get("linkedinUrl") or item.get("url") or target_url
+    try:
+        linkedin_url = normalize_linkedin_url(raw_linkedin) or target_url
+    except Exception:
+        linkedin_url = target_url
+
+    raw_website = item.get("websiteUrl") or item.get("companyPageUrl") or item.get("website")
+    website_url = _normalize_website_url(raw_website)
+
+    candidate_fields: dict[str, Any] = {
+        "name": _str(item.get("name") or item.get("companyName")),
+        "linkedin": linkedin_url,
+        "description": _str(item.get("description") or item.get("about")),
+        "industry": _extract_first(item.get("industries") or item.get("industry")),
+        "employee_count": _int(
+            item.get("employeeCount") or item.get("staffCount") or item.get("companySizeBucket")
+        ),
+        "founded_year": _int(
+            item.get("foundedOn", {}).get("year")
+            if isinstance(item.get("foundedOn"), dict)
+            else item.get("foundedYear")
+            if item.get("foundedYear") is not None
+            else item.get("founded")
+        ),
+        "website": website_url or _str(item.get("website") or item.get("websiteUrl")),
+        "street": _extract_location(item, "street"),
+        "city": _extract_location(item, "city"),
+        "state": _extract_location(item, "state"),
+        "postcode": _extract_location(item, "postcode"),
+        "country": _extract_location(item, "country"),
+        "company_phone": _str(item.get("phone") or item.get("company_phone")),
+        "additionalFields": {
+            "linkedinFollowers": _int(item.get("followerCount") or item.get("followers")),
+            "companySize": _str(item.get("companySize")),
+            "companySizeBucket": _str(item.get("companySizeBucket")),
+            "hq": item.get("headquarters"),
+            "companyType": _str(item.get("companyType")),
+            "specialities": _normalize_string_list(item.get("specialities")),
+            "similarCompanies": item.get("similarCompanies"),
+            "jobsSearchUrl": _str(item.get("jobsSearchUrl")),
+            "logoUrl": _str(item.get("logoUrl")),
+            "sourceCountry": _str(item.get("sourceCountry")),
+            "peopleStats": item.get("peopleStats"),
+        },
+    }
+
+    signals = []
+    updates = item.get("updates") or item.get("recentUpdates") or item.get("posts") or []
+    if isinstance(updates, list):
+        for update in updates:
+            content = ""
+            if isinstance(update, dict):
+                content = (
+                    _str(
+                        update.get("text")
+                        or update.get("articleTitle")
+                        or update.get("articleSubtitle")
+                    )
+                    or ""
+                )
+            elif isinstance(update, str):
+                content = update
+
+            lower_content = content.casefold()
+            if not lower_content:
+                continue
+
+            hiring_matched = [
+                phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_content
+            ]
+            if hiring_matched:
+                signals.append(
+                    {
+                        "type": "HIRING",
+                        "summary": (
+                            "LinkedIn hiring signal:"
+                            " detected hiring evidence "
+                            f"({', '.join(dict.fromkeys(hiring_matched))})."
+                            " No exact role could be confirmed from the update."
+                        ),
+                        "source_url": target_url,
+                    }
+                )
+                continue
+
+            growth_matched = [
+                phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_content
+            ]
+            if growth_matched:
+                signals.append(
+                    {
+                        "type": "GROWTH",
+                        "summary": (
+                            "LinkedIn growth signal:"
+                            " detected growth or funding evidence "
+                            f"({', '.join(dict.fromkeys(growth_matched))})."
+                            " The update does not identify a specific round."
+                        ),
+                        "source_url": target_url,
+                    }
+                )
+
+            # Save raw posts for financial extraction
+            if content:
+                candidate_fields.setdefault("additionalFields", {}).setdefault(
+                    "recent_posts", []
+                ).append(content)
+
+    if signals:
+        candidate_fields["signals"] = signals
+
+    evidence = {
+        "source_url": target_url,
+        "follower_count": _int(item.get("followerCount") or item.get("followers")),
+        "headquarters": _str(item.get("headquarters")),
+        "company_type": _str(item.get("companyType")),
+        "specialities": _normalize_string_list(item.get("specialities")),
+    }
+    return candidate_fields, evidence
+
+
+def _map_employees_actor(
+    items: list[dict[str, Any]], *, target_url: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
     people = []
+    profiles = []
     for item in items:
         name = _str(item.get("name") or item.get("fullName"))
         if not name:
+            first = _str(item.get("firstName"))
+            last = _str(item.get("lastName"))
+            if first or last:
+                name = f"{first or ''} {last or ''}".strip()
+
+        if not name:
             continue
+
+        current_position = item.get("currentPosition")
+        title = None
+        if isinstance(current_position, list) and current_position:
+            title = _str(current_position[0].get("position"))
+
+        if not title:
+            title = _str(item.get("jobTitle") or item.get("title") or item.get("headline"))
+
+        emails = item.get("emails")
+        predicted_email = _str(item.get("email"))
+        if not predicted_email and isinstance(emails, list) and emails:
+            predicted_email = _str(
+                emails[0].get("address") if isinstance(emails[0], dict) else emails[0]
+            )
+
         people.append(
             {
                 "name": name,
-                "title": _str(item.get("jobTitle") or item.get("title")),
+                "title": title,
                 "linkedinUrl": _str(item.get("linkedinUrl") or item.get("profileUrl")),
-                "predictedEmail": _str(item.get("email")),
+                "predictedEmail": predicted_email,
                 "decisionMakingRole": _str(item.get("decisionMakingRole")),
             }
         )
+        profiles.append(
+            {
+                "name": name,
+                "title": title,
+                "experience": item.get("experience") or item.get("positions"),
+                "education": item.get("education"),
+                "certifications": item.get("certifications"),
+                "skills": item.get("skills"),
+            }
+        )
     return (
-        {"people": people, "additionalFields": {"employeeProfiles": people}},
+        {"people": people, "additionalFields": {"linkedin_employee_profiles": profiles}},
         {"source_url": target_url, "employee_count": len(people)},
     )
 
@@ -586,22 +757,66 @@ def _map_employees_output(items: list[dict[str, Any]], *, target_url: str) -> tu
 def _extract_first(value: Any) -> str | None:
     if isinstance(value, list):
         for item in value:
-            text = _str(item)
+            if isinstance(item, dict):
+                text = _str(item.get("name") or item.get("title"))
+            else:
+                text = _str(item)
             if text:
                 return text
         return None
+    if isinstance(value, dict):
+        return _str(value.get("name") or value.get("title"))
     return _str(value)
 
 
-def _extract_location(item: dict[str, Any], key: str) -> str | None:
-    locations = item.get("locations") or item.get("headquarters")
-    if isinstance(locations, dict):
-        return _str(locations.get(key))
+def _get_best_location(item: dict[str, Any]) -> dict[str, Any] | None:
+    locations = item.get("locations")
     if isinstance(locations, list) and locations:
-        first = locations[0]
-        if isinstance(first, dict):
-            return _str(first.get(key))
+        for loc in locations:
+            if isinstance(loc, dict) and (loc.get("isHeadquarters") or loc.get("headquarter")):
+                return loc
+        if isinstance(locations[0], dict):
+            return locations[0]
+
+    hq = item.get("headquarters")
+    if isinstance(hq, dict):
+        return hq
+    if isinstance(hq, list) and hq:
+        for loc in hq:
+            if isinstance(loc, dict) and (loc.get("isHeadquarters") or loc.get("headquarter")):
+                return loc
+        if isinstance(hq[0], dict):
+            return hq[0]
+
     return None
+
+
+def _extract_location(item: dict[str, Any], key: str) -> str | None:
+    if key == "city":
+        direct = _str(item.get("addressLocality"))
+        if direct:
+            return direct
+    if key == "country":
+        direct = _str(item.get("addressCountry"))
+        if direct:
+            return direct
+
+    best_loc = _get_best_location(item)
+    if not best_loc:
+        return None
+
+    if key == "street":
+        return _str(best_loc.get("line1") or best_loc.get("street"))
+    if key == "city":
+        return _str(best_loc.get("city") or best_loc.get("geographicArea"))
+    if key == "state":
+        return _str(best_loc.get("geographicArea") or best_loc.get("state"))
+    if key == "postcode":
+        return _str(best_loc.get("postalCode") or best_loc.get("postcode"))
+    if key == "country":
+        return _str(best_loc.get("country"))
+
+    return _str(best_loc.get(key))
 
 
 def _normalize_string_list(value: Any) -> list[str] | None:
@@ -613,6 +828,15 @@ def _normalize_string_list(value: Any) -> list[str] | None:
         cleaned = [_str(item) for item in value]
         return [item for item in cleaned if item]
     return None
+
+
+def _normalize_website_url(value: Any) -> str | None:
+    raw = _str(value)
+    if not raw:
+        return None
+    if raw.startswith("http://") or raw.startswith("https://"):
+        return raw
+    return f"https://{raw.lstrip('/')}"
 
 
 def _merge_actor_payloads(payloads: list[dict[str, Any]]) -> dict[str, Any]:
@@ -664,3 +888,15 @@ def _parse_retry_after(response: httpx.Response) -> float | None:
         return float(value)
     except ValueError:
         return None
+
+
+def _summarize_response_body(response: httpx.Response) -> str:
+    try:
+        body = response.text.strip()
+    except Exception:
+        return "<unreadable response body>"
+    if not body:
+        return "<empty response body>"
+    if len(body) > _APIFY_ERROR_BODY_LIMIT:
+        return body[:_APIFY_ERROR_BODY_LIMIT] + "...<truncated>"
+    return body

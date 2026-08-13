@@ -1,11 +1,11 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.adapters.protocols import SourceRequest
-from app.adapters.website import HttpWebsiteAdapter
+from app.adapters.website import HttpWebsiteAdapter, _prioritize_candidate_urls
 
 
 def _make_request(target: str) -> SourceRequest:
@@ -14,7 +14,7 @@ def _make_request(target: str) -> SourceRequest:
         company_id=uuid.uuid4(),
         source_type=None,  # type: ignore[arg-type]
         target=target,
-        deadline=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        deadline=datetime(2099, 1, 1, tzinfo=UTC),
     )
 
 
@@ -30,7 +30,9 @@ def _mock_html(url: str, html: bytes):
 
 
 @pytest.mark.asyncio
-async def test_collect_follows_internal_about_link_and_merges_fields(monkeypatch: pytest.MonkeyPatch):
+async def test_collect_follows_internal_about_link_and_merges_fields(
+    monkeypatch: pytest.MonkeyPatch,
+):
     import socket
 
     monkeypatch.setattr(
@@ -59,8 +61,6 @@ async def test_collect_follows_internal_about_link_and_merges_fields(monkeypatch
     </html>
     """
 
-    import httpx
-
     responses = {
         "https://www.minimax.ai/": _mock_html("https://www.minimax.ai/", homepage),
         "https://www.minimax.ai/about": _mock_html("https://www.minimax.ai/about", about_page),
@@ -69,7 +69,19 @@ async def test_collect_follows_internal_about_link_and_merges_fields(monkeypatch
     async def fake_get(url, *args, **kwargs):
         return responses[str(url)]
 
-    with patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls:
+    with (
+        patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls,
+        patch.dict(
+            "sys.modules",
+            {
+                "app.services.financial_extractor": MagicMock(
+                    extract_financial_data=AsyncMock(
+                        side_effect=AssertionError("financial extractor should not be called")
+                    )
+                )
+            },
+        ),
+    ):
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
@@ -86,7 +98,9 @@ async def test_collect_follows_internal_about_link_and_merges_fields(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_collect_uses_about_and_careers_text_for_keywords_and_signals(monkeypatch: pytest.MonkeyPatch):
+async def test_collect_uses_about_and_careers_text_for_keywords_and_signals(
+    monkeypatch: pytest.MonkeyPatch,
+):
     import socket
 
     monkeypatch.setattr(
@@ -124,7 +138,9 @@ async def test_collect_uses_about_and_careers_text_for_keywords_and_signals(monk
     responses = {
         "https://helius-tech.com/": _mock_html("https://helius-tech.com/", homepage),
         "https://helius-tech.com/about": _mock_html("https://helius-tech.com/about", about_page),
-        "https://helius-tech.com/careers": _mock_html("https://helius-tech.com/careers", careers_page),
+        "https://helius-tech.com/careers": _mock_html(
+            "https://helius-tech.com/careers", careers_page
+        ),
     }
 
     async def fake_get(url, *args, **kwargs):
@@ -146,6 +162,72 @@ async def test_collect_uses_about_and_careers_text_for_keywords_and_signals(monk
     assert "automation" in result.candidate_fields.get("technologies", [])
     assert result.candidate_fields.get("signals")
     assert any(signal["type"] == "HIRING" for signal in result.candidate_fields["signals"])
+
+
+@pytest.mark.asyncio
+async def test_collect_discovers_financial_seed_pages_from_financial_subdomain(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import socket
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **kw: [(None, None, None, None, ("93.184.216.34", 80))]
+    )
+
+    homepage = b"""
+    <html>
+      <body>
+        <p>Investor relations and financial results.</p>
+      </body>
+    </html>
+    """
+    finance_page = b"""
+    <html>
+      <body>
+        <h1>Financials</h1>
+        <p>Raised series A funding to expand operations.</p>
+      </body>
+    </html>
+    """
+    investor_page = b"""
+    <html>
+      <body>
+        <h1>Investor Relations</h1>
+        <p>Annual reports and financial statements.</p>
+      </body>
+    </html>
+    """
+
+    responses = {
+        "https://finance.orbitlabs.example/": _mock_html(
+            "https://finance.orbitlabs.example/", homepage
+        ),
+        "https://finance.orbitlabs.example/finance": _mock_html(
+            "https://finance.orbitlabs.example/finance", finance_page
+        ),
+        "https://finance.orbitlabs.example/investor": _mock_html(
+            "https://finance.orbitlabs.example/investor", investor_page
+        ),
+    }
+
+    async def fake_get(url, *args, **kwargs):
+        return responses[str(url)]
+
+    with patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(side_effect=fake_get)
+        mock_client_cls.return_value = mock_client
+
+        adapter = HttpWebsiteAdapter()
+        result = await adapter.collect(_make_request("https://finance.orbitlabs.example/"))
+
+    assert result.outcome == "SUCCEEDED"
+    assert result.candidate_fields.get("signals")
+    assert any(signal["type"] == "GROWTH" for signal in result.candidate_fields["signals"])
+    assert result.evidence.get("pages")
+    assert len(result.evidence["pages"]) <= 5
 
 
 @pytest.mark.asyncio
@@ -192,12 +274,18 @@ async def test_collect_discovers_sitemap_and_contact_socials(monkeypatch: pytest
 
     responses = {
         "https://orbitlabs.example/": _mock_html("https://orbitlabs.example/", homepage),
-        "https://orbitlabs.example/sitemap.xml": _mock_html("https://orbitlabs.example/sitemap.xml", sitemap),
+        "https://orbitlabs.example/sitemap.xml": _mock_html(
+            "https://orbitlabs.example/sitemap.xml", sitemap
+        ),
         "https://orbitlabs.example/sitemap_index.xml": _mock_html(
             "https://orbitlabs.example/sitemap_index.xml", b"<empty/>"
         ),
-        "https://orbitlabs.example/about": _mock_html("https://orbitlabs.example/about", about_page),
-        "https://orbitlabs.example/careers": _mock_html("https://orbitlabs.example/careers", careers_page),
+        "https://orbitlabs.example/about": _mock_html(
+            "https://orbitlabs.example/about", about_page
+        ),
+        "https://orbitlabs.example/careers": _mock_html(
+            "https://orbitlabs.example/careers", careers_page
+        ),
         "https://orbitlabs.example/contact": _mock_html(
             "https://orbitlabs.example/contact",
             b"<html><body><p>Contact Orbit Labs.</p></body></html>",
@@ -220,10 +308,38 @@ async def test_collect_discovers_sitemap_and_contact_socials(monkeypatch: pytest
     assert result.outcome == "SUCCEEDED"
     assert result.candidate_fields.get("name") == "Orbit Labs"
     assert result.candidate_fields.get("company_phone") == "+65 6000 1234"
-    assert result.candidate_fields.get("additionalFields", {}).get("email") == "hello@orbitlabs.example"
-    assert "https://www.linkedin.com/company/orbit-labs/" in result.candidate_fields.get("sourceUrls", [])
+    assert (
+        result.candidate_fields.get("additionalFields", {}).get("email")
+        == "hello@orbitlabs.example"
+    )
+    assert "https://www.linkedin.com/company/orbit-labs/" in result.candidate_fields.get(
+        "sourceUrls", []
+    )
     assert result.candidate_fields.get("signals")
     assert any(signal["type"] == "HIRING" for signal in result.candidate_fields["signals"])
+
+
+def test_prioritize_candidate_urls_prefers_high_value_pages() -> None:
+    urls = [
+        "https://orbitlabs.example/privacy",
+        "https://orbitlabs.example/blog/launch",
+        "https://orbitlabs.example/jobs",
+        "https://orbitlabs.example/contact",
+        "https://orbitlabs.example/about-us",
+        "https://orbitlabs.example/solutions/platform",
+        "https://orbitlabs.example/terms",
+    ]
+
+    prioritized = _prioritize_candidate_urls(urls, source_url="https://orbitlabs.example/")
+
+    assert prioritized[:4] == [
+        "https://orbitlabs.example/jobs",
+        "https://orbitlabs.example/about-us",
+        "https://orbitlabs.example/contact",
+        "https://orbitlabs.example/solutions/platform",
+    ]
+    assert "https://orbitlabs.example/privacy" not in prioritized
+    assert "https://orbitlabs.example/terms" not in prioritized
 
 
 @pytest.mark.asyncio
@@ -242,8 +358,6 @@ async def test_collect_uses_browser_fallback_for_js_heavy_page(monkeypatch: pyte
       <body><div id="root"></div></body>
     </html>
     """
-
-    import httpx
 
     mock_response = _mock_html("https://example.com/", html)
 

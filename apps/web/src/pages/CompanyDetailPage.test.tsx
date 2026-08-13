@@ -120,3 +120,23 @@ function emptyFields(): CanonicalCompanyFields {
     bgTechLandscape: null, bgPainPoints: null, bgRoadmap: null, bgCallBrief: null,
   }
 }
+
+describe('CompanyDetailPage employee count fallback', () => {
+  it('falls back to employeeCountFormatted when employeeCount is missing', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue({
+      ...companyFixture(),
+      canonicalFields: {
+        ...emptyFields(),
+        employeeCount: null,
+      },
+      additionalFields: {
+        employeeCountFormatted: '200-500',
+      },
+    })
+
+    render(<CompanyDetailPage companyId="company-1" />)
+
+    await screen.findByRole('heading', { name: 'Liên hệ & mạng xã hội' })
+    expect(screen.getByText('200-500')).toBeInTheDocument()
+  })
+})

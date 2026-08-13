@@ -1,11 +1,14 @@
 import json
 import logging
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, ConfigDict
 
-from app.adapters.protocols import AnalysisRequest
+from app.adapters.protocols import AnalysisRequest, RecoveryRequest
 from app.infrastructure.settings import Settings
 from app.llm_skills.loader import load_opportunity_analysis_skill
 
@@ -103,9 +106,7 @@ _GEMINI_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
         "background": {
             "type": ["object", "null"],
             "required": _BACKGROUND_FIELDS,
-            "properties": {
-                field: _nullable_string_schema() for field in _BACKGROUND_FIELDS
-            },
+            "properties": {field: _nullable_string_schema() for field in _BACKGROUND_FIELDS},
         },
         "fieldEvidence": {
             "type": "array",
@@ -196,3 +197,136 @@ class GeminiAnalysisAdapter:
         if not isinstance(parsed, dict):
             raise ValueError("Gemini response must be a JSON object.")
         return parsed
+
+
+class _RecoverySchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    website: str | None = None
+    linkedin: str | None = None
+    facebook: str | None = None
+    twitter: str | None = None
+    street: str | None = None
+    city: str | None = None
+    state: str | None = None
+    country: str | None = None
+    postcode: str | None = None
+    company_phone: str | None = None
+    industry: str | None = None
+    employee_count: int | str | None = None
+    founded_year: int | None = None
+    sic_codes: list[str] | None = None
+    naics_codes: list[str] | None = None
+    keywords: list[str] | None = None
+    technologies: list[str] | None = None
+    parent_company_name: str | None = None
+    retail_locations: int | None = None
+    annual_revenue_usd: Decimal | None = None
+    total_funding: Decimal | None = None
+    latest_funding_round: str | None = None
+    latest_funding_amount: Decimal | None = None
+    last_raised_at: date | None = None
+
+
+# Keep the provider-facing recovery schema within Gemini's supported JSON Schema subset.
+# Pydantic remains the authoritative validation layer after the response is returned.
+_GEMINI_RECOVERY_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": _nullable_string_schema(),
+        "website": _nullable_string_schema(),
+        "linkedin": _nullable_string_schema(),
+        "facebook": _nullable_string_schema(),
+        "twitter": _nullable_string_schema(),
+        "street": _nullable_string_schema(),
+        "city": _nullable_string_schema(),
+        "state": _nullable_string_schema(),
+        "country": _nullable_string_schema(),
+        "postcode": _nullable_string_schema(),
+        "company_phone": _nullable_string_schema(),
+        "industry": _nullable_string_schema(),
+        "employee_count": {"type": ["integer", "string", "null"]},
+        "founded_year": {"type": ["integer", "null"]},
+        "sic_codes": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "naics_codes": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "keywords": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "technologies": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "parent_company_name": _nullable_string_schema(),
+        "retail_locations": {"type": ["integer", "null"]},
+        "annual_revenue_usd": {"type": ["number", "null"]},
+        "total_funding": {"type": ["number", "null"]},
+        "latest_funding_round": _nullable_string_schema(),
+        "latest_funding_amount": {"type": ["number", "null"]},
+        "last_raised_at": _nullable_string_schema(),
+    },
+}
+
+
+class GeminiRecoveryAdapter:
+    """Recovery adapter backed by Google Gemini API."""
+
+    def __init__(self, settings: Settings) -> None:
+        if not settings.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is not configured.")
+        self.client = genai.Client(api_key=settings.gemini_api_key)
+        self.model_name = settings.gemini_model
+
+    async def recover(self, request: RecoveryRequest) -> dict[str, Any]:
+        prompt = (
+            "You are a strict data recovery assistant. Extract missing data or correct malformed "
+            "data based strictly on <source_evidence>. Do not hallucinate, infer, or guess. "
+            "Return null when a field is not explicitly supported by the evidence.\n\n"
+            f"Missing fields to extract: {', '.join(request.missing_fields)}\n\n"
+            "Currently mapped data to review. Correct a value only when the evidence explicitly "
+            "supports a better value:\n"
+            f"{json.dumps(request.mapped_fields, indent=2, ensure_ascii=False)}\n\n"
+            "Unmapped evidence from completed source attempts:\n"
+            f"{json.dumps(request.unmapped_evidence, ensure_ascii=False, default=str)}\n\n"
+            "Return only recovered or corrected fields as JSON. Use null when unsupported."
+        )
+
+        contents = f"{prompt}\n\n<source_evidence>\n{request.recovery_text}\n</source_evidence>"
+
+        logger.info(
+            "gemini_recovery_started",
+            extra={
+                "company_id": str(request.company_id),
+                "model": self.model_name,
+            },
+        )
+
+        response = await self.client.aio.models.generate_content(
+            model=self.model_name,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_json_schema=_GEMINI_RECOVERY_JSON_SCHEMA,
+                temperature=0,
+            ),
+        )
+
+        if not response.text:
+            raise ValueError("Gemini returned an empty response.")
+
+        try:
+            parsed_obj = _RecoverySchema.model_validate_json(response.text)
+        except Exception as exc:
+            logger.exception("gemini_recovery_parse_error")
+            raise ValueError(f"Gemini response did not match schema: {exc}") from exc
+
+        parsed = parsed_obj.model_dump(exclude_none=True)
+        # Strip empty strings and empty lists before returning
+        return {k: v for k, v in parsed.items() if v not in ("", [], {})}
