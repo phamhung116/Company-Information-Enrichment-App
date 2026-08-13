@@ -26,7 +26,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.enrichment.normalize import normalize_crawl_payload
@@ -222,6 +222,19 @@ async def apply_source_merge(
         if attempt.normalized_snapshot:
             source_snapshots[attempt.source_type] = attempt.normalized_snapshot
 
+    provenance_rows_result = list(
+        (
+            await session.scalars(
+                select(FieldProvenance)
+                .where(FieldProvenance.company_id == company_id)
+                .order_by(FieldProvenance.observed_at.desc().nullslast(), FieldProvenance.id.desc())
+            )
+        ).all()
+    )
+    latest_origin: dict[str, DataOrigin] = {}
+    for provenance in provenance_rows_result:
+        latest_origin.setdefault(_normalized_field_key(provenance.field_name), provenance.origin)
+
     # Merge canonical Company columns
     updates: dict[str, Any] = {}
     provenance_rows: list[dict[str, Any]] = []
@@ -231,11 +244,9 @@ async def apply_source_merge(
             continue  # handled separately (e.g. shortDescription)
 
         current_value = getattr(company, field, None)
-        if current_value is not None:
-            # Value already set; only override if a higher-precedence source is now available
-            # and the current value originated from a lower-precedence source.
-            # We check if a higher-ranked source than what we have now contributes a value.
-            pass
+        current_origin = latest_origin.get(_normalized_field_key(field))
+        if current_value is not None and current_origin == DataOrigin.MANUAL:
+            continue
 
         for source_type in ordered_sources:
             snapshot = source_snapshots.get(source_type)
@@ -248,8 +259,12 @@ async def apply_source_merge(
             if value == current_value:
                 break  # already set to same value
 
-            if current_value is None:
-                # Field is empty — populate it.
+            current_source = _origin_to_source_type(current_origin)
+            may_replace = current_value is None or (
+                current_source in ordered_sources
+                and ordered_sources.index(source_type) <= ordered_sources.index(current_source)
+            )
+            if may_replace:
                 updates[field] = value
                 current_value = value
                 # Find the attempt for provenance.
@@ -266,9 +281,7 @@ async def apply_source_merge(
                         )
                     )
                 break
-            # If current_value is set and this source is higher precedence, check rank.
-            # We use ordered_sources: index 0 = highest precedence.
-            break  # current_value set from some source; don't downgrade unless it's None
+            break
 
     # Merge additional_fields
     _merge_additional_fields(
@@ -571,6 +584,19 @@ def _source_type_label(source_type: SourceType) -> str:
         SourceType.CAREERS: "Careers",
         SourceType.NEWS: "News",
     }[source_type]
+
+
+def _origin_to_source_type(origin: DataOrigin | None) -> SourceType | None:
+    return {
+        DataOrigin.WEBSITE: SourceType.WEBSITE,
+        DataOrigin.LINKEDIN: SourceType.LINKEDIN,
+        DataOrigin.CAREERS: SourceType.CAREERS,
+        DataOrigin.NEWS: SourceType.NEWS,
+    }.get(origin)
+
+
+def _normalized_field_key(value: str) -> str:
+    return "".join(character for character in value.casefold() if character.isalnum())
 
 
 def _format_signal_content(

@@ -314,11 +314,31 @@ def _fake_field_evidence(request: AnalysisRequest) -> list[dict[str, Any]]:
     ]
 
 
+def _fake_contact_approaches(request: AnalysisRequest) -> list[dict[str, Any]]:
+    return [
+        {
+            "contactId": contact["contactId"],
+            "approach": (
+                f"Tiếp cận {contact['name']} theo vai trò "
+                f"{contact.get('decisionMakingRole') or contact.get('title') or 'hiện có'}; "
+                "xác nhận ưu tiên trước khi đề xuất bước tiếp theo."
+            ),
+            "evidenceRefs": [contact["evidenceRef"]],
+        }
+        for snapshot in request.source_snapshots
+        for contact in snapshot.get("contact_candidates", [])
+    ]
+
+
 class FakeAiAnalysisAdapter:
     """Returns a valid, deterministic AI analysis output dict."""
 
     async def analyze(self, request: AnalysisRequest) -> dict[str, Any]:
-        return {**_VALID_AI_OUTPUT, "fieldEvidence": _fake_field_evidence(request)}
+        return {
+            **_VALID_AI_OUTPUT,
+            "contactApproaches": _fake_contact_approaches(request),
+            "fieldEvidence": _fake_field_evidence(request),
+        }
 
 
 class FakeAiMalformedAdapter:
@@ -343,6 +363,7 @@ class FakeAiEmptyOpportunitiesAdapter:
         return {
             **_VALID_AI_OUTPUT,
             "opportunityTypes": [],
+            "contactApproaches": _fake_contact_approaches(request),
             "fieldEvidence": _fake_field_evidence(request),
         }
 

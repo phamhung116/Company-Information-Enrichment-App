@@ -23,6 +23,7 @@ class AiBudgetSignal(StrEnum):
 
 
 class DataOrigin(StrEnum):
+    MANUAL = "MANUAL"
     IMPORTED = "IMPORTED"
     WEBSITE = "WEBSITE"
     LINKEDIN = "LINKEDIN"
@@ -53,6 +54,7 @@ class PromptOrigin(StrEnum):
 class JobType(StrEnum):
     INITIAL = "INITIAL"
     SOURCE_RETRY = "SOURCE_RETRY"
+    AI_RETRY = "AI_RETRY"
 
 
 class SourceType(StrEnum):

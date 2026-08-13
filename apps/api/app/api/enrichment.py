@@ -3,7 +3,7 @@
 Provides:
   - POST /companies/{companyId}/enrichment (startEnrichment)
   - GET /enrichment-jobs/{jobId} (getEnrichmentJob)
-  - POST /enrichment-jobs/{jobId}/source-retries (retryFailedSources - stub)
+  - POST /enrichment-jobs/{jobId}/source-retries (retry changed/failed sources)
   - POST /enrichment-jobs/{jobId}/ai-retries (retryAi)
 
 See: specs/001-company-enrichment-mvp/contracts/openapi.yaml
@@ -22,9 +22,10 @@ from app.companies.schemas import (
     EnrichmentJobResponse,
     SourceAttemptResponse,
 )
+from app.companies.source_targets import resolve_source_targets
 from app.enrichment.analysis import ManualAiRetryError, queue_manual_ai_retry
-from app.enrichment.jobs import create_initial_job
-from app.models.enums import EnrichmentStatus
+from app.enrichment.jobs import create_ai_retry_job, create_initial_job, create_source_retry_job
+from app.models.enums import EnrichmentStatus, SourceStatus, SourceType
 from app.models.tables import (
     AnalysisAttempt,
     Company,
@@ -42,7 +43,7 @@ router = APIRouter(tags=["Enrichment"])
 
 
 class SourceRetryRequest(BaseModel):
-    sources: list[str] = Field(..., min_length=1)
+    sources: list[SourceType] = Field(..., min_length=1)
     reason: str | None = Field(None, max_length=1000)
 
 
@@ -190,11 +191,89 @@ async def start_enrichment(
             "Enrichment is already pending or running for this company.",
         )
 
+    prior_source_attempt = await session.scalar(
+        select(SourceAttempt.id)
+        .where(SourceAttempt.company_id == company_id)
+        .limit(1)
+    )
+    if prior_source_attempt is not None:
+        raise AppProblem(
+            409,
+            "USE_SOURCE_RETRY",
+            "Conflict",
+            "Retry only changed or failed sources through the source-retry operation.",
+        )
+
     # Set company status to PENDING and queue the initial job.
     company.enrichment_status = EnrichmentStatus.PENDING
     job = await create_initial_job(session, company=company, created_by_user_id=current_user.id)
     await session.commit()
 
+    return await project_enrichment_job(session, job, company)
+
+
+@router.post(
+    "/companies/{company_id}/ai-retries",
+    response_model=EnrichmentJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=documented_errors(401, 404, 409, 422, 500, 503),
+)
+async def retry_company_ai(
+    company_id: uuid.UUID,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+    payload: AiRetryRequest | None = None,
+) -> EnrichmentJobResponse:
+    """Queue AI-only analysis from the company's latest stored data."""
+    company = await session.get(Company, company_id)
+    if company is None:
+        raise AppProblem(404, "COMPANY_NOT_FOUND", "Not Found", "Company not found.")
+
+    active_job = await session.scalar(
+        select(EnrichmentJob).where(
+            EnrichmentJob.company_id == company_id,
+            EnrichmentJob.status.in_([EnrichmentStatus.PENDING, EnrichmentStatus.ENRICHING]),
+        )
+    )
+    if active_job is not None:
+        raise AppProblem(
+            409,
+            "ENRICHMENT_ACTIVE",
+            "Conflict",
+            "Enrichment or AI analysis is already pending or running for this company.",
+        )
+
+    parent_job = await session.scalar(
+        select(EnrichmentJob)
+        .where(EnrichmentJob.company_id == company_id)
+        .order_by(EnrichmentJob.created_at.desc(), EnrichmentJob.id.desc())
+        .limit(1)
+    )
+    has_collected_data = await session.scalar(
+        select(SourceAttempt.id)
+        .where(
+            SourceAttempt.company_id == company_id,
+            SourceAttempt.status == SourceStatus.COMPLETED,
+        )
+        .limit(1)
+    )
+    if parent_job is None or has_collected_data is None:
+        raise AppProblem(
+            409,
+            "AI_RETRY_NOT_ELIGIBLE",
+            "Conflict",
+            "The company must have completed enrichment data before AI can be retried.",
+        )
+
+    job = await create_ai_retry_job(
+        session,
+        company=company,
+        parent_job=parent_job,
+        created_by_user_id=current_user.id,
+    )
+    if payload and payload.reason:
+        job.retry_reason = payload.reason
+    await session.commit()
     return await project_enrichment_job(session, job, company)
 
 
@@ -229,13 +308,102 @@ async def retry_failed_sources(
     current_user: CurrentUser,
     session: DatabaseSession,
 ) -> EnrichmentJobResponse:
-    """Retry explicitly selected failed sources (stub)."""
-    raise AppProblem(
-        503,
-        "RETRIES_NOT_IMPLEMENTED",
-        "Service Unavailable",
-        "Source retries endpoint (T037) is not yet implemented.",
+    """Queue a child job for sources whose target changed or latest attempt failed."""
+    parent_job = await session.get(EnrichmentJob, job_id)
+    if parent_job is None:
+        raise AppProblem(404, "JOB_NOT_FOUND", "Not Found", "Job not found.")
+    if parent_job.status not in {EnrichmentStatus.DONE, EnrichmentStatus.FAILED}:
+        raise AppProblem(
+            409,
+            "PARENT_JOB_NOT_TERMINAL",
+            "Conflict",
+            "Source retry requires a completed or failed parent job.",
+        )
+
+    company = await session.get(Company, parent_job.company_id)
+    if company is None:
+        raise AppProblem(404, "COMPANY_NOT_FOUND", "Not Found", "Company not found.")
+
+    active_job = await session.scalar(
+        select(EnrichmentJob.id)
+        .where(
+            EnrichmentJob.company_id == company.id,
+            EnrichmentJob.status.in_([EnrichmentStatus.PENDING, EnrichmentStatus.ENRICHING]),
+        )
+        .limit(1)
     )
+    if active_job is not None:
+        raise AppProblem(
+            409,
+            "ENRICHMENT_ACTIVE",
+            "Conflict",
+            "Enrichment or AI analysis is already pending or running for this company.",
+        )
+
+    selected_sources = list(dict.fromkeys(payload.sources))
+    if len(selected_sources) != len(payload.sources):
+        raise AppProblem(
+            422,
+            "DUPLICATE_RETRY_SOURCE",
+            "Validation Error",
+            "A source may be selected only once.",
+        )
+
+    attempts = list(
+        (
+            await session.scalars(
+                select(SourceAttempt)
+                .where(SourceAttempt.company_id == company.id)
+                .order_by(
+                    SourceAttempt.started_at.desc().nullslast(),
+                    SourceAttempt.finished_at.desc().nullslast(),
+                    SourceAttempt.id.desc(),
+                )
+            )
+        ).all()
+    )
+    latest_by_source: dict[SourceType, SourceAttempt] = {}
+    for attempt in attempts:
+        latest_by_source.setdefault(attempt.source_type, attempt)
+
+    targets = resolve_source_targets(company)
+    ineligible: list[str] = []
+    for source_type in selected_sources:
+        current_target = targets[source_type.value.lower()]
+        latest = latest_by_source.get(source_type)
+        target_changed = latest is None or not _same_source_target(
+            latest.request_target, current_target
+        )
+        latest_failed = latest is not None and latest.status == SourceStatus.FAILED
+        if current_target is None or not (target_changed or latest_failed):
+            ineligible.append(source_type.value)
+
+    if ineligible:
+        raise AppProblem(
+            409,
+            "SOURCE_RETRY_NOT_ELIGIBLE",
+            "Conflict",
+            "Only sources with a changed target or a latest FAILED attempt can be retried: "
+            + ", ".join(ineligible),
+        )
+
+    job = await create_source_retry_job(
+        session,
+        company=company,
+        parent_job=parent_job,
+        selected_sources=[source.value for source in selected_sources],
+        created_by_user_id=current_user.id,
+        retry_reason=payload.reason,
+    )
+    await session.commit()
+    return await project_enrichment_job(session, job, company)
+
+
+def _same_source_target(left: str | None, right: str | None) -> bool:
+    def normalize(value: str | None) -> str | None:
+        return value.strip().rstrip("/").casefold() if value and value.strip() else None
+
+    return normalize(left) == normalize(right)
 
 
 @router.post(

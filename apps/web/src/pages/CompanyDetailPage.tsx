@@ -1,18 +1,35 @@
-import { useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useState } from 'react'
 import { ErrorState, LoadingState } from '../components/Feedback'
 import { FieldGrid } from '../components/FieldGrid'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigation'
-import type { CanonicalCompanyFields, CompanyDetail, FieldEvidence, OpportunityAssessment, SourceAttempt } from '../types'
+import type { CanonicalCompanyFields, CompanyDetail, CompanyUpdatePayload, FieldEvidence, OpportunityAssessment, SourceAttempt, SourceTargets } from '../types'
 
 const SOURCE_TYPES = ['WEBSITE', 'LINKEDIN', 'CAREERS', 'NEWS'] as const
+
+type SourceType = typeof SOURCE_TYPES[number]
+type SourceTargetKey = keyof SourceTargets
+type EditableFieldKey = Exclude<keyof CompanyUpdatePayload, 'sourceTargets'>
+type EditableKind = 'text' | 'url' | 'number' | 'date' | 'list'
+interface EditableFieldDefinition {
+  field: EditableFieldKey
+  label: string
+  value: string | number | null
+  rawValue: string | number | string[] | null
+  kind: EditableKind
+}
+type ProgressState = 'waiting' | 'active' | 'completed' | 'failed' | 'skipped'
 
 export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: string; onTitleChange?: (title: string) => void }) {
   const [company, setCompany] = useState<CompanyDetail | null>(null)
   const [error, setError] = useState('')
   const [startingEnrichment, setStartingEnrichment] = useState(false)
+  const [retryingAi, setRetryingAi] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [editing, setEditing] = useState<{ field: EditableFieldKey; draft: string } | null>(null)
+  const [editingSource, setEditingSource] = useState<{ source: SourceType; draft: string } | null>(null)
+  const [savingField, setSavingField] = useState(false)
 
   const acceptCompany = useCallback((result: CompanyDetail) => {
     setCompany(result)
@@ -34,7 +51,7 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
   }, [acceptCompany, companyId])
 
   useEffect(() => {
-    if (company?.enrichmentStatus !== 'ENRICHING') return
+    if (!company || !isProcessing(company)) return
 
     const timer = window.setInterval(() => {
       api.company(companyId)
@@ -42,18 +59,101 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
         .catch(() => undefined)
     }, 2_000)
     return () => window.clearInterval(timer)
-  }, [acceptCompany, company?.enrichmentStatus, companyId])
+  }, [acceptCompany, company, companyId])
 
   async function startEnrichment() {
     setStartingEnrichment(true)
     setActionError('')
     try {
-      await api.startEnrichment(companyId)
-      setCompany((current) => current ? { ...current, enrichmentStatus: 'ENRICHING' } : current)
+      const job = await api.startEnrichment(companyId)
+      setCompany((current) => current ? {
+        ...current,
+        enrichmentProgress: {
+          jobId: job.id, jobType: job.jobType, jobStatus: job.status,
+          parentJobId: job.parentJobId, analysisStatus: null, analysisTrigger: null,
+        },
+      } : current)
     } catch (caught) {
       setActionError(errorMessage(caught))
     } finally {
       setStartingEnrichment(false)
+    }
+  }
+
+  async function retryAi() {
+    setRetryingAi(true)
+    setActionError('')
+    try {
+      const job = await api.retryCompanyAi(companyId)
+      setCompany((current) => current ? {
+        ...current,
+        enrichmentProgress: {
+          jobId: job.id, jobType: job.jobType, jobStatus: job.status,
+          parentJobId: job.parentJobId, analysisStatus: null, analysisTrigger: null,
+        },
+      } : current)
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setRetryingAi(false)
+    }
+  }
+
+  async function retryEnrichment() {
+    if (!company) return
+    const retrySources = retryableSourceTypes(company)
+    const parentAttempt = company.sources[company.sources.length - 1]
+    if (retrySources.length === 0 || !parentAttempt) return
+
+    setStartingEnrichment(true)
+    setActionError('')
+    try {
+      const job = await api.retrySources(parentAttempt.owningJobId, retrySources)
+      setCompany((current) => current ? {
+        ...current,
+        enrichmentProgress: {
+          jobId: job.id, jobType: job.jobType, jobStatus: job.status,
+          parentJobId: job.parentJobId, selectedRetrySources: retrySources,
+          analysisStatus: null, analysisTrigger: null,
+        },
+      } : current)
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setStartingEnrichment(false)
+    }
+  }
+
+  async function saveField(event: FormEvent, field: EditableFieldDefinition) {
+    event.preventDefault()
+    if (!editing || editing.field !== field.field) return
+    setSavingField(true)
+    setActionError('')
+    try {
+      const value = parseEditableValue(editing.draft, field.kind)
+      acceptCompany(await api.updateCompany(companyId, { [field.field]: value } as CompanyUpdatePayload))
+      setEditing(null)
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setSavingField(false)
+    }
+  }
+
+  async function saveSourceTarget(event: FormEvent, source: SourceType) {
+    event.preventDefault()
+    if (!editingSource || editingSource.source !== source) return
+    setSavingField(true)
+    setActionError('')
+    try {
+      const key = source.toLowerCase() as SourceTargetKey
+      const value = editingSource.draft.trim() || null
+      acceptCompany(await api.updateCompany(companyId, { sourceTargets: { [key]: value } }))
+      setEditingSource(null)
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setSavingField(false)
     }
   }
 
@@ -62,33 +162,92 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
 
   const fields = company.canonicalFields
   const assessment = company.opportunityAssessment
-  const sources = sourceRows(company.sources, fields)
+  const sources = sourceRows(company)
+  const processing = isProcessing(company)
+  const canRetryAi = !processing && hasEnrichedData(company)
+  const canRetryEnrichment = !processing && retryableSourceTypes(company).length > 0
+  const editableItems = (items: EditableFieldDefinition[]) => items.map((item) => {
+    const isEditing = editing?.field === item.field
+    return {
+      label: item.label,
+      value: item.value,
+      action: !isEditing ? (
+        <button
+          className="field-edit-button"
+          type="button"
+          aria-label={`Chỉnh sửa ${item.label}`}
+          title={processing ? 'Chờ enrichment hoàn tất để chỉnh sửa' : `Chỉnh sửa ${item.label}`}
+          disabled={processing || savingField}
+          onClick={() => setEditing({ field: item.field, draft: serializeEditableValue(item.rawValue) })}
+        >
+          <PencilIcon />
+        </button>
+      ) : null,
+      editor: isEditing ? (
+        <form className="field-editor" onSubmit={(event) => void saveField(event, item)}>
+          <input
+            type={item.kind === 'number' ? 'number' : item.kind === 'date' ? 'date' : item.kind === 'url' ? 'url' : 'text'}
+            value={editing.draft}
+            onChange={(event) => setEditing({ field: item.field, draft: event.target.value })}
+            min={item.kind === 'number' ? 0 : undefined}
+            autoFocus
+          />
+          <div className="field-editor-actions">
+            <button className="field-apply" type="submit" disabled={savingField}>Áp dụng</button>
+            <button className="field-cancel" type="button" disabled={savingField} onClick={() => setEditing(null)}>Hủy</button>
+          </div>
+        </form>
+      ) : undefined,
+    }
+  })
+  const nameField = editable('name', 'Tên công ty', fields.name)
+  const nameIsEditing = editing?.field === 'name'
 
   return (
     <>
       <button className="back-link" type="button" onClick={() => navigate('/')}>← Danh sách công ty</button>
       <div className="detail-hero">
         <div>
-          <h1>{fields.name}</h1>
+          <div className="detail-title-row">
+            {nameIsEditing ? (
+              <form className="title-editor" onSubmit={(event) => void saveField(event, nameField)}>
+                <input value={editing.draft} onChange={(event) => setEditing({ field: 'name', draft: event.target.value })} autoFocus required />
+                <button className="field-apply" type="submit" disabled={savingField}>Áp dụng</button>
+                <button className="field-cancel" type="button" disabled={savingField} onClick={() => setEditing(null)}>Hủy</button>
+              </form>
+            ) : (
+              <>
+                <h1>{fields.name}</h1>
+                <button className="title-edit-button" type="button" aria-label="Chỉnh sửa Tên công ty" disabled={processing || savingField} onClick={() => setEditing({ field: 'name', draft: fields.name })}><PencilIcon /></button>
+              </>
+            )}
+          </div>
           <div className="company-links">
             {fields.website && <ExternalLink href={fields.website}>{shortUrl(fields.website)}</ExternalLink>}
             {fields.linkedin && <ExternalLink href={fields.linkedin}>LinkedIn</ExternalLink>}
           </div>
         </div>
-        {company.enrichmentStatus === 'PENDING' && (
+        <div className="detail-hero-actions">
+        {!processing && company.enrichmentStatus === 'PENDING' && !company.enrichmentProgress && (
           <button className="button primary enrich-now" type="button" onClick={() => void startEnrichment()} disabled={startingEnrichment}>
             {startingEnrichment ? 'Đang bắt đầu…' : 'Enrich ngay'}
           </button>
         )}
+        {canRetryEnrichment && (
+          <button className="button secondary retry-enrichment" type="button" onClick={() => void retryEnrichment()} disabled={startingEnrichment}>
+            {startingEnrichment ? 'Đang xếp hàng…' : 'Retry enrich'}
+          </button>
+        )}
+        {canRetryAi && (
+          <button className="button secondary retry-ai" type="button" onClick={() => void retryAi()} disabled={retryingAi}>
+            {retryingAi ? 'Đang xếp hàng…' : 'Chạy lại AI'}
+          </button>
+        )}
+        </div>
       </div>
       {actionError && <p className="inline-error detail-action-error" role="alert">{actionError}</p>}
 
-      {company.enrichmentStatus === 'ENRICHING' && (
-        <section className="enrichment-progress" aria-live="polite">
-          <strong>Đang làm giàu dữ liệu</strong>
-          <span>Đang enrich…</span>
-        </section>
-      )}
+      {(processing || company.enrichmentProgress?.jobStatus === 'FAILED') && <EnrichmentProgressPanel company={company} />}
 
       {assessment && (
         <section className="card opportunity-card">
@@ -110,7 +269,30 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
           {sources.map((source) => (
             <div className="source-row" key={source.type}>
               <strong>{sourceLabel(source.type)}</strong>
-              <div className="source-target">{source.target ? <ExternalLink href={source.target}>{shortUrl(source.target)}</ExternalLink> : <span className="missing-value" aria-label="Chưa có địa chỉ nguồn">—</span>}</div>
+              <div className="source-target">
+                {editingSource?.source === source.type ? (
+                  <form className="source-editor" onSubmit={(event) => void saveSourceTarget(event, source.type)}>
+                    <input type="url" value={editingSource.draft} onChange={(event) => setEditingSource({ source: source.type, draft: event.target.value })} autoFocus />
+                    <button className="field-apply" type="submit" disabled={savingField}>Áp dụng</button>
+                    <button className="field-cancel" type="button" disabled={savingField} onClick={() => setEditingSource(null)}>Hủy</button>
+                  </form>
+                ) : source.target ? (
+                  <ExternalLink href={source.target}>{shortUrl(source.target)}</ExternalLink>
+                ) : (
+                  <span className="missing-value">Chưa có — sẽ được enrich</span>
+                )}
+              </div>
+              {editingSource?.source !== source.type && (
+                <button
+                  className="field-edit-button source-edit-button"
+                  type="button"
+                  aria-label={`Chỉnh sửa nguồn ${sourceLabel(source.type)}`}
+                  disabled={processing || savingField}
+                  onClick={() => setEditingSource({ source: source.type, draft: source.target || '' })}
+                >
+                  <PencilIcon />
+                </button>
+              )}
               <StatusBadge status={source.status} />
               {source.failureReason && <span className="source-error">{source.failureReason}</span>}
             </div>
@@ -118,9 +300,9 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
         </div>
       </section>
 
-      <FieldGrid title="Liên hệ & mạng xã hội" items={contactAndSocialInfo(fields)} />
-      <FieldGrid title="Quy mô & phân loại" items={scaleAndClassificationInfo(fields, company.additionalFields)} />
-      <FieldGrid title="Tài chính" items={financialInfo(fields)} />
+      <FieldGrid title="Liên hệ & mạng xã hội" items={editableItems(contactAndSocialInfo(fields))} />
+      <FieldGrid title="Quy mô & phân loại" items={editableItems(scaleAndClassificationInfo(fields, company.additionalFields))} />
+      <FieldGrid title="Tài chính" items={editableItems(financialInfo(fields))} />
       <FieldGrid title="Đánh giá AI" items={aiAssessmentInfo(fields, assessment, company.sources)} />
       <FieldGrid title="Bối cảnh (AI tổng hợp)" items={backgroundInfo(fields, assessment, company.sources)} columns={1} />
 
@@ -130,27 +312,14 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
           {company.signals.length ? (
             <div className="signal-list">
               {company.signals.map((signal) => (
-                <article className="signal-card" key={signal.id}>
-                  <div className="signal-card-head">
-                    <strong>{signal.type}</strong>
-                    <span>{formatSignalDate(signal.observedAt)}</span>
-                  </div>
-                  <p className="signal-card-summary">{signal.summary}</p>
-                  <div className="signal-card-source">
-                    <span className="field-label">Source</span>
-                    {signal.sourceUrl ? (
-                      <a href={signal.sourceUrl} target="_blank" rel="noreferrer">
-                        {shortUrl(signal.sourceUrl)}
-                      </a>
-                    ) : (
-                      <span className="missing-value" aria-label="Chưa có nguồn">—</span>
-                    )}
-                  </div>
-                </article>
+                <div className="signal-row" key={signal.id}>
+                  <span className="signal-tag">{signal.type}</span>
+                  <span className="signal-text">{signal.summary}</span>
+                </div>
               ))}
             </div>
           ) : (
-            <p className="empty-inline">Chưa có tín hiệu được thu thập.</p>
+            <p className="empty-inline">Chưa có — sẽ được thu thập khi enrich.</p>
           )}
         </section>
         <section className="card detail-section">
@@ -159,38 +328,179 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
             <button type="button" className="person-row" key={person.id} onClick={() => navigate(`/companies/${company.id}/contacts/${person.id}`)}>
               <span className="avatar">{initials(person.name)}</span><span><strong>{person.name}</strong><small>{person.title || 'Chưa có chức danh'}</small></span><span className="chevron">›</span>
             </button>
-          ))}</div> : <p className="empty-inline">Chưa có người liên hệ.</p>}
+          ))}</div> : <p className="empty-inline">Chưa có — sẽ được thu thập từ LinkedIn khi enrich.</p>}
         </section>
       </div>
     </>
   )
 }
 
-function contactAndSocialInfo(f: CanonicalCompanyFields) {
+function EnrichmentProgressPanel({ company }: { company: CompanyDetail }) {
+  const progress = company.enrichmentProgress
+  const steps = progressSteps(company)
+  const isAiRetry = progress?.jobType === 'AI_RETRY'
+  return (
+    <section className="enrichment-progress" aria-live="polite" aria-label="Tiến độ enrichment">
+      <strong>{isAiRetry ? 'Đang phân tích lại bằng AI' : 'Đang làm giàu dữ liệu'}</strong>
+      <div className="enrichment-steps">
+        {steps.map((step) => (
+          <div className={`enrichment-step ${step.state}`} key={step.label}>
+            <span className="step-marker" aria-hidden="true">
+              {step.state === 'completed' ? '✓' : step.state === 'failed' ? '×' : step.state === 'skipped' ? '–' : step.state === 'active' ? '◌' : ''}
+            </span>
+            <span className="step-copy"><b>{step.label}</b><small>{step.description}</small></span>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function progressSteps(company: CompanyDetail): Array<{ label: string; description: string; state: ProgressState }> {
+  const progress = company.enrichmentProgress
+  if (progress?.jobType === 'AI_RETRY') {
+    const aiState = analysisProgressState(progress.analysisStatus, progress.jobStatus)
+    return [
+      { label: 'Không crawl lại website', description: 'giữ nguyên dữ liệu công ty hiện tại', state: 'skipped' },
+      { label: 'Không quét lại LinkedIn', description: 'không gọi lại nguồn bên ngoài', state: 'skipped' },
+      { label: 'Không cào lại tuyển dụng & tin tức', description: 'không tạo source attempt mới', state: 'skipped' },
+      { label: 'Chuẩn bị dữ liệu mới nhất', description: 'bao gồm các chỉnh sửa thủ công đã lưu', state: progress.jobStatus === 'PENDING' ? 'active' : 'completed' },
+      { label: 'AI đánh giá cơ hội', description: 'chạy prompt đang được áp dụng', state: aiState },
+    ]
+  }
+
+  const attempts = company.sources.filter((source) => !progress || source.owningJobId === progress.jobId)
+  const byType = (type: string) => attempts.find((source) => source.source === type)
+  const sourceState = (type: string): ProgressState => mapSourceState(byType(type)?.status)
+  const optional = attempts.filter((source) => source.source === 'CAREERS' || source.source === 'NEWS')
+  const optionalState = combineSourceStates(optional.map((source) => mapSourceState(source.status)))
+  const sourceWorkTerminal = attempts.length > 0 && attempts.every((source) => ['COMPLETED', 'FAILED', 'SKIPPED'].includes(source.status))
+  const analysisState = analysisProgressState(progress?.analysisStatus ?? null, progress?.jobStatus ?? company.enrichmentStatus)
+  const dataState: ProgressState = progress?.analysisStatus
+    ? 'completed'
+    : sourceWorkTerminal
+      ? progress?.jobStatus === 'FAILED' ? 'failed' : 'active'
+      : 'waiting'
+
+  if (progress?.jobStatus === 'PENDING' && attempts.length === 0) {
+    return [
+      { label: 'Đọc website công ty', description: 'mô tả, ngành, từ khoá', state: 'active' },
+      { label: 'Quét LinkedIn', description: 'nhân sự, người liên hệ, bài đăng', state: 'waiting' },
+      { label: 'Cào trang tuyển dụng & tin tức', description: 'careers page và báo chí', state: 'waiting' },
+      { label: 'Phân tích dữ liệu & công nghệ', description: 'chuẩn hoá dữ liệu đã thu thập', state: 'waiting' },
+      { label: 'AI đánh giá cơ hội', description: 'chạy prompt trong Cài đặt', state: 'waiting' },
+    ]
+  }
+
   return [
-    { label: 'Website', value: f.website }, { label: 'LinkedIn', value: f.linkedin },
-    { label: 'Facebook', value: f.facebook }, { label: 'Twitter / X', value: f.twitter },
-    { label: 'Điện thoại', value: f.companyPhone }, { label: 'Địa chỉ', value: f.street },
-    { label: 'Thành phố', value: f.city }, { label: 'Quốc gia', value: f.country },
-    { label: 'Postcode', value: f.postcode },
+    { label: 'Đọc website công ty', description: 'mô tả, ngành, từ khoá', state: sourceState('WEBSITE') },
+    { label: 'Quét LinkedIn', description: 'nhân sự, người liên hệ, bài đăng', state: sourceState('LINKEDIN') },
+    { label: 'Cào trang tuyển dụng & tin tức', description: 'careers page và báo chí', state: optional.length ? optionalState : sourceWorkTerminal ? 'skipped' : 'waiting' },
+    { label: 'Phân tích dữ liệu & công nghệ', description: 'chuẩn hoá dữ liệu đã thu thập', state: dataState },
+    { label: 'AI đánh giá cơ hội', description: 'chạy prompt trong Cài đặt', state: analysisState },
   ]
 }
 
-function scaleAndClassificationInfo(f: CanonicalCompanyFields, additionalFields: Record<string, unknown>) {
+function mapSourceState(status?: string): ProgressState {
+  return ({ WAITING: 'waiting', CRAWLING: 'active', COMPLETED: 'completed', FAILED: 'failed', SKIPPED: 'skipped' } as Record<string, ProgressState>)[status || ''] || 'waiting'
+}
+
+function combineSourceStates(states: ProgressState[]): ProgressState {
+  if (states.includes('active')) return 'active'
+  if (states.includes('waiting')) return 'waiting'
+  if (states.includes('failed')) return 'failed'
+  if (states.includes('completed')) return 'completed'
+  return 'skipped'
+}
+
+function analysisProgressState(status: string | null, jobStatus: string): ProgressState {
+  if (status === 'RUNNING') return 'active'
+  if (status === 'WAITING') return 'waiting'
+  if (status === 'COMPLETED') return 'completed'
+  if (status === 'FAILED' || jobStatus === 'FAILED') return 'failed'
+  return jobStatus === 'ENRICHING' ? 'waiting' : jobStatus === 'PENDING' ? 'waiting' : 'completed'
+}
+
+function isProcessing(company: CompanyDetail): boolean {
+  const progress = company.enrichmentProgress
+  return progress?.jobStatus === 'PENDING'
+    || progress?.jobStatus === 'ENRICHING'
+    || progress?.analysisStatus === 'WAITING'
+    || progress?.analysisStatus === 'RUNNING'
+    || company.enrichmentStatus === 'ENRICHING'
+}
+
+function hasEnrichedData(company: CompanyDetail): boolean {
+  return company.sources.some((source) => source.status === 'COMPLETED')
+}
+
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+      <path d="M4 13.8V16h2.2L14.7 7.5l-2.2-2.2L4 13.8Zm12.4-8L14.2 3.6a1 1 0 0 0-1.4 0l-.9.9 2.2 2.2.9-.9a1 1 0 0 0 1.4 0Z" fill="currentColor" />
+    </svg>
+  )
+}
+
+function editable(
+  field: EditableFieldKey,
+  label: string,
+  rawValue: string | number | string[] | null,
+  kind: EditableKind = 'text',
+): EditableFieldDefinition {
+  return editableWithDisplay(field, label, rawValue, Array.isArray(rawValue) ? join(rawValue) : rawValue, kind)
+}
+
+function editableWithDisplay(
+  field: EditableFieldKey,
+  label: string,
+  rawValue: string | number | string[] | null,
+  value: string | number | null,
+  kind: EditableKind,
+): EditableFieldDefinition {
+  return { field, label, value, rawValue, kind }
+}
+
+function serializeEditableValue(value: string | number | string[] | null): string {
+  return Array.isArray(value) ? value.join(', ') : value === null ? '' : String(value)
+}
+
+function parseEditableValue(value: string, kind: EditableKind): string | number | string[] | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (kind === 'number') return Number(trimmed)
+  if (kind === 'list') return [...new Set(trimmed.split(',').map((item) => item.trim()).filter(Boolean))]
+  return trimmed
+}
+
+function contactAndSocialInfo(f: CanonicalCompanyFields): EditableFieldDefinition[] {
   return [
-    { label: 'Ngành', value: f.industry }, { label: 'Nhân sự', value: employeeCountValue(f.employeeCount, additionalFields) },
-    { label: 'Năm thành lập', value: f.foundedYear }, { label: 'SIC codes', value: join(f.sicCodes) },
-    { label: 'NAICS codes', value: join(f.naicsCodes) }, { label: 'Công ty mẹ', value: f.parentCompanyName },
-    { label: 'Từ khoá', value: join(f.keywords) }, { label: 'Công nghệ (phát hiện)', value: join(f.technologies) },
-    { label: 'Điểm bán lẻ', value: formatNumber(f.retailLocations) },
+    editable('website', 'Website', f.website, 'url'), editable('linkedin', 'LinkedIn', f.linkedin, 'url'),
+    editable('facebook', 'Facebook', f.facebook, 'url'), editable('twitter', 'Twitter / X', f.twitter, 'url'),
+    editable('companyPhone', 'Điện thoại', f.companyPhone), editable('street', 'Địa chỉ', f.street),
+    editable('city', 'Thành phố', f.city), editable('state', 'Tỉnh / Bang', f.state), editable('country', 'Quốc gia', f.country),
+    editable('postcode', 'Postcode', f.postcode),
   ]
 }
 
-function financialInfo(f: CanonicalCompanyFields) {
+function scaleAndClassificationInfo(f: CanonicalCompanyFields, additionalFields: Record<string, unknown>): EditableFieldDefinition[] {
   return [
-    { label: 'Doanh thu năm (USD)', value: formatMoney(f.annualRevenueUsd) }, { label: 'Tổng funding', value: formatMoney(f.totalFunding) },
-    { label: 'Vòng gần nhất', value: f.latestFundingRound }, { label: 'Số tiền vòng gần nhất', value: formatMoney(f.latestFundingAmount) },
-    { label: 'Ngày gọi vốn gần nhất', value: f.lastRaisedAt ? formatDate(f.lastRaisedAt) : null },
+    editable('industry', 'Ngành', f.industry),
+    editableWithDisplay('employeeCount', 'Nhân sự', f.employeeCount, employeeCountValue(f.employeeCount, additionalFields), 'number'),
+    editable('foundedYear', 'Năm thành lập', f.foundedYear, 'number'), editable('sicCodes', 'SIC codes', f.sicCodes, 'list'),
+    editable('naicsCodes', 'NAICS codes', f.naicsCodes, 'list'), editable('parentCompanyName', 'Công ty mẹ', f.parentCompanyName),
+    editable('keywords', 'Từ khoá', f.keywords, 'list'), editable('technologies', 'Công nghệ (phát hiện)', f.technologies, 'list'),
+    editableWithDisplay('retailLocations', 'Điểm bán lẻ', f.retailLocations, formatNumber(f.retailLocations), 'number'),
+  ]
+}
+
+function financialInfo(f: CanonicalCompanyFields): EditableFieldDefinition[] {
+  return [
+    editableWithDisplay('annualRevenueUsd', 'Doanh thu năm (USD)', f.annualRevenueUsd, formatMoney(f.annualRevenueUsd), 'number'),
+    editableWithDisplay('totalFunding', 'Tổng funding', f.totalFunding, formatMoney(f.totalFunding), 'number'),
+    editable('latestFundingRound', 'Vòng gần nhất', f.latestFundingRound),
+    editableWithDisplay('latestFundingAmount', 'Số tiền vòng gần nhất', f.latestFundingAmount, formatMoney(f.latestFundingAmount), 'number'),
+    editableWithDisplay('lastRaisedAt', 'Ngày gọi vốn gần nhất', f.lastRaisedAt, f.lastRaisedAt ? formatDate(f.lastRaisedAt) : null, 'date'),
   ]
 }
 
@@ -249,9 +559,7 @@ function EvidenceDetails({ label, evidence, sources }: { label: string; evidence
               const source = sourceForEvidence(reference, sources)
               return (
                 <li key={reference}>
-                  {source?.addressOrIdentifier
-                    ? <ExternalLink href={source.addressOrIdentifier}>{sourceLabel(source.source)}</ExternalLink>
-                    : <span>{source ? sourceLabel(source.source) : reference}</span>}
+                  <span>{source ? sourceLabel(source.source) : reference}</span>
                 </li>
               )
             })}
@@ -271,17 +579,35 @@ function evidenceStatusLabel(value: FieldEvidence['evidenceStatus']): string {
   return ({ VERIFIED: 'Đã xác minh', DETECTED: 'Đã phát hiện', INFERRED: 'Suy luận', UNKNOWN: 'Chưa đủ dữ liệu' })[value]
 }
 
-function sourceRows(attempts: SourceAttempt[], fields: CanonicalCompanyFields) {
+function sourceRows(company: CompanyDetail) {
   return SOURCE_TYPES.map((type) => {
-    const attempt = [...attempts].reverse().find((item) => item.source === type)
-    const fallbackTarget = type === 'WEBSITE' ? fields.website : type === 'LINKEDIN' ? fields.linkedin : null
+    const key = type.toLowerCase() as SourceTargetKey
+    const target = company.sourceTargets[key]
+    const attempt = [...company.sources].reverse().find((item) => (
+      item.source === type && sameTarget(item.addressOrIdentifier, target)
+    ))
     return {
       type,
-      target: attempt?.addressOrIdentifier || fallbackTarget,
+      target,
       status: attempt?.status || 'WAITING',
       failureReason: attempt?.failureReason || null,
     }
   })
+}
+
+function retryableSourceTypes(company: CompanyDetail): SourceType[] {
+  return SOURCE_TYPES.filter((type) => {
+    const target = company.sourceTargets[type.toLowerCase() as SourceTargetKey]
+    if (!target) return false
+    const latest = [...company.sources].reverse().find((attempt) => attempt.source === type)
+    if (!latest) return company.sources.length > 0
+    return latest.status === 'FAILED' || !sameTarget(latest.addressOrIdentifier, target)
+  })
+}
+
+function sameTarget(left: string | null, right: string | null): boolean {
+  const normalize = (value: string | null) => value?.trim().replace(/\/$/, '').toLowerCase() || null
+  return normalize(left) === normalize(right)
 }
 
 function ExternalLink({ href, children }: { href: string; children: string }) {
@@ -294,7 +620,6 @@ function join(value: string[] | null): string | null { return value?.join(', ') 
 function formatNumber(value: number | null): string | null { return value === null ? null : value.toLocaleString('vi-VN') }
 function formatMoney(value: number | null): string | null { return value === null ? null : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value) }
 function formatDate(value: string): string { return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(new Date(value)) }
-function formatSignalDate(value: string): string { return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(new Date(value)) }
 function initials(value: string): string { return value.split(/\s+/).filter(Boolean).slice(-2).map((part) => part[0]?.toUpperCase()).join('') }
 function sourceLabel(value: string): string { return ({ WEBSITE: 'Website', LINKEDIN: 'LinkedIn', CAREERS: 'Tuyển dụng', NEWS: 'Tin tức' } as Record<string, string>)[value] || value }
 function opportunityLabel(value: string): string { return ({ STAFF_AUG: 'Staff augmentation', AI_PLATFORM: 'AI platform', PROJECT_BASED: 'Project-based', SOLUTION_PARTNER: 'Solution partner' } as Record<string, string>)[value] || value }

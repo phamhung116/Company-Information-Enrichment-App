@@ -48,6 +48,7 @@ def test_prompt_driven_provider_values_round_trip_without_substitution() -> None
             "painPoints": None,
             "roadmap": None,
         },
+        "contactApproaches": [],
         "fieldEvidence": _field_evidence(
             "fitScore",
             "opportunityTypes",
@@ -74,6 +75,7 @@ def test_synthesized_summary_contract_is_concise() -> None:
     assert summary_schema["maxLength"] == 500
     assert "UNKNOWN" in schema["properties"]["budgetSignal"]["enum"]
     assert "fieldEvidence" in schema["required"]
+    assert "contactApproaches" in schema["required"]
 
     with pytest.raises(ValueError):
         OpportunityAnalysisOutput.model_validate(

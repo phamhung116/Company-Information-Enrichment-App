@@ -67,6 +67,7 @@ Canonical RFP Section 3 fields use typed columns. `additional_fields` stores eve
 | Background | `bg_summary`, `bg_overview`, `bg_business_model`, `bg_market_growth`, `bg_tech_team`, `bg_tech_landscape`, `bg_pain_points`, `bg_roadmap`, `bg_call_brief` |
 | Operations | `enrichment_status`, `enriched_at`, `manually_edited`, `active_assessment_id`, timestamps |
 | Flexible import | `additional_fields jsonb NOT NULL DEFAULT '{}'` |
+| Crawl configuration | `source_targets jsonb NOT NULL DEFAULT '{}'` for explicit Careers/News overrides |
 
 Constraints:
 
@@ -79,6 +80,10 @@ Constraints:
   it and has precedence; LinkedIn fills it only if Website has no value. Provenance records the
   winning source attempt even though the field remains in generic storage.
 - The Company Detail API returns canonical typed fields plus the complete `additionalFields` object. No frontend rendering requirement follows from this storage contract.
+- `source_targets` is a JSON object distinct from imported data. Explicit `careers` and `news` keys
+  may contain a validated public URL or JSON null. Effective Website/LinkedIn targets come from their
+  canonical columns; absent Careers/News overrides resolve to the prototype defaults derived from the
+  current website and company name. A saved null intentionally disables that derived target.
 
 ### Duplicate invariants
 
@@ -136,10 +141,10 @@ Foundation provides repository/history access, active resolution, initial seed, 
 | Column | Type / constraint |
 |---|---|
 | `id`, `company_id` | UUID PK / FK |
-| `job_type` | `INITIAL | SOURCE_RETRY` |
-| `parent_job_id` | nullable self-FK; required only for `SOURCE_RETRY` |
+| `job_type` | `INITIAL | SOURCE_RETRY | AI_RETRY` |
+| `parent_job_id` | nullable self-FK; required for `SOURCE_RETRY` and `AI_RETRY` |
 | `status` | `PENDING | ENRICHING | DONE | FAILED` |
-| `selected_retry_sources` | source-type array; empty for INITIAL, non-empty subset of parent's FAILED sources for SOURCE_RETRY |
+| `selected_retry_sources` | source-type array; empty for INITIAL, non-empty changed-target or latest-FAILED subset for SOURCE_RETRY |
 | `retry_reason` | nullable safe text |
 | `baseline_assessment_id` | nullable FK to assessment active when the job was created |
 | `prompt_configuration_id`, `prompt_version`, `prompt_snapshot` | required immutable captured prompt |
@@ -151,6 +156,7 @@ Foundation provides repository/history access, active resolution, initial seed, 
 ```text
 INITIAL:       PENDING -> ENRICHING -> DONE | FAILED
 SOURCE_RETRY:  PENDING -> ENRICHING -> DONE | FAILED
+AI_RETRY:      PENDING -> ENRICHING -> DONE | FAILED
 AI recovery:   FAILED  -> DONE (valid MANUAL_AI_RETRY only; no source work or ENRICHING transition)
 ```
 
@@ -158,7 +164,7 @@ A source retry creates a new child job and never changes the original terminal j
 
 For a source-retry child:
 
-- only selected parent `FAILED` sources are fetched;
+- only selected sources with a changed target or latest `FAILED` attempt are fetched;
 - prior `COMPLETED` source snapshots are linked as reused inputs and never modified;
 - useful new source data triggers a new AI analysis from reused plus new snapshots;
 - valid output atomically promotes new canonical values/assessment and completes the child `DONE`;
@@ -168,6 +174,15 @@ For a source-retry child:
 - all selected attempts failing, or useful data followed by terminal AI failure, completes the child `FAILED` without projection changes.
 
 The company may remain `DONE` while a source-retry child is running because its previous valid assessment stays active. Job status, not destructive company projection changes, exposes retry progress.
+
+An `AI_RETRY` child is available whenever the company has at least one COMPLETED source and no active
+job. It creates no source attempt. At worker start it snapshots the latest canonical fields,
+additional fields, contacts, and signals into the analysis input, using one traceable
+`company-current:{company_id}:{updated_at}` evidence reference. It captures the prompt active at job
+creation. The snapshot excludes prior AI assessment/projection fields from input evidence and records
+saved manual field overrides as authoritative over conflicting older representations. Previous valid
+assessment/canonical AI projections stay active unless valid replacement output is atomically
+promoted.
 
 ### `source_attempts`
 
@@ -229,7 +244,7 @@ A manual AI-only retry adds an attempt to the relevant job and reuses its succes
 |---|---|
 | `id`, `company_id` | UUID PK / FK |
 | `field_name` | canonical field identifier |
-| `origin` | `IMPORTED | WEBSITE | LINKEDIN | CAREERS | NEWS | AI | LLM_RECOVERY` |
+| `origin` | `MANUAL | IMPORTED | WEBSITE | LINKEDIN | CAREERS | NEWS | AI | LLM_RECOVERY` |
 | `source_attempt_id`, `analysis_attempt_id`, `import_row_id` | exactly the applicable nullable origin reference |
 | `source_url`, `observed_at`, `confidence` | nullable evidence metadata |
 
@@ -237,7 +252,10 @@ Existing source-precedence rules determine whether a successful retried source m
 
 ### `contacts`
 
-Contains company FK, name, title, LinkedIn URL, predicted email and prediction marker when available, decision role when available, source attempt FK, and timestamps.
+Contains company FK, name, title, LinkedIn URL, predicted email and prediction marker when available,
+decision role when available, source attempt FK, timestamps, nullable AI `approach_hint`, and nullable
+`approach_analysis_attempt_id`. Approach guidance is promoted only after contract-valid AI output and
+must reference the existing contact ID; prior guidance remains untouched when a later AI attempt fails.
 
 ### `signals`
 
@@ -288,6 +306,7 @@ application-defined assessment/context values. Unsupported optional fields remai
 | `budgetEvidence` | `opportunity_assessments.budget_evidence` | `companies.budget_evidence` / `canonicalFields.budgetEvidence` | AI attempt |
 | `fitNote` | `opportunity_assessments.fit_note` | `companies.fit_note` / `canonicalFields.fitNote` | AI attempt |
 | `fieldEvidence[]` | `opportunity_assessments.field_evidence` | `opportunityAssessment.fieldEvidence`; references `sources[].id` through `source-attempt:{id}` | AI attempt and immutable source attempt |
+| `contactApproaches[].approach` keyed by exact `contactId` | `contacts.approach_hint` | `Contact.approachHint` | `contacts.approach_analysis_attempt_id`; item evidence refs are validated against supplied source inputs |
 | Valid assessment identity | `assessment_version`, `analysis_attempt_id` | `activeAssessmentId`, `assessmentVersion`, `analysisAttemptId` | immutable audit link |
 
 No mapping is inferred by an implementation task; this table and the versioned JSON Schema are authoritative technical mappings.

@@ -6,8 +6,8 @@ import { CompanyDetailPage } from './CompanyDetailPage'
 
 afterEach(() => vi.restoreAllMocks())
 
-describe('CompanyDetailPage signal cards', () => {
-  it('renders signals as compact cards with date and source url', async () => {
+describe('CompanyDetailPage prototype signal list', () => {
+  it('renders a compact tag and text without an invented card, date or source link', async () => {
     vi.spyOn(api, 'company').mockResolvedValue({
       ...companyFixture(),
       signals: [
@@ -24,15 +24,12 @@ describe('CompanyDetailPage signal cards', () => {
     render(<CompanyDetailPage companyId="company-1" />)
 
     const signalLabel = await screen.findByText('HIRING')
-    const card = signalLabel.closest('.signal-card') as HTMLElement | null
-    expect(card).not.toBeNull()
-    const cardView = within(card!)
-    expect(cardView.getByText(/2026/)).toBeInTheDocument()
-    expect(cardView.getByText(/Adventus\.io's careers page lists open roles/)).toBeInTheDocument()
-    expect(cardView.getByRole('link', { name: 'adventus.io/careers' })).toHaveAttribute(
-      'href',
-      'https://adventus.io/careers/'
-    )
+    const row = signalLabel.closest('.signal-row') as HTMLElement | null
+    expect(row).not.toBeNull()
+    const rowView = within(row!)
+    expect(rowView.getByText(/Adventus\.io's careers page lists open roles/)).toBeInTheDocument()
+    expect(rowView.queryByRole('link')).not.toBeInTheDocument()
+    expect(rowView.queryByText(/2026/)).not.toBeInTheDocument()
   })
 })
 
@@ -49,6 +46,7 @@ function companyFixture(): CompanyDetail {
     analysisAttemptId: null,
     createdAt: '2026-08-11T00:00:00Z',
     updatedAt: '2026-08-11T00:00:00Z',
+    sourceTargets: { website: null, linkedin: null, careers: null, news: 'https://news.google.com/search?q=Acme' },
     sourceUrls: [],
     sources: [],
     people: [],

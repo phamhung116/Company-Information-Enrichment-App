@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.fakes import FakeAiAnalysisAdapter
 from app.adapters.protocols import AnalysisRequest
+from app.companies.projections import canonical_fields
 from app.enrichment.evidence import build_source_snapshots
 from app.enrichment.queue import (
     ClaimedJob,
@@ -52,10 +53,12 @@ from app.models.enums import (
 from app.models.tables import (
     AnalysisAttempt,
     Company,
+    Contact,
     EnrichmentJob,
     FieldProvenance,
     JobSourceInput,
     OpportunityAssessment,
+    Signal,
     SourceAttempt,
 )
 
@@ -159,6 +162,21 @@ class FieldEvidence(BaseModel):
         return self
 
 
+class ContactApproach(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    contactId: uuid.UUID
+    approach: str = Field(..., min_length=1, max_length=2000)
+    evidenceRefs: list[str] = Field(..., min_length=1, max_length=20)
+
+    @field_validator("evidenceRefs")
+    @classmethod
+    def unique_evidence_refs(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("contact approach evidenceRefs items must be unique")
+        return value
+
+
 class OpportunityAnalysisOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -172,6 +190,7 @@ class OpportunityAnalysisOutput(BaseModel):
     fitNote: str | None = Field(None, max_length=2000)
     callBrief: str = Field(..., min_length=1, max_length=5000)
     background: BackgroundInfo | None = None
+    contactApproaches: list[ContactApproach] = Field(default_factory=list, max_length=100)
     fieldEvidence: list[FieldEvidence] = Field(..., max_length=30)
 
     @field_validator("opportunityTypes")
@@ -230,6 +249,7 @@ class OpportunityAnalysisOutput(BaseModel):
 async def run_ai_analysis(
     claimed: ClaimedJob,
     trigger: AnalysisTrigger = AnalysisTrigger.INITIAL,
+    source_snapshots_override: list[dict] | None = None,
 ) -> None:
     """Orchestrate AI analysis attempts.
 
@@ -240,8 +260,10 @@ async def run_ai_analysis(
     settings = get_settings()
 
     # Load successful source snapshots.
-    completed_attempts = await _load_successful_attempts(claimed.job_id)
-    if not completed_attempts:
+    completed_attempts = []
+    if source_snapshots_override is None:
+        completed_attempts = await _load_successful_attempts(claimed.job_id)
+    if source_snapshots_override is None and not completed_attempts:
         logger.warning(
             "ai_analysis_skipped_no_completed_sources",
             extra={"job_id": str(claimed.job_id)},
@@ -258,7 +280,12 @@ async def run_ai_analysis(
         return
 
     # Build snapshots payload for AnalysisRequest.
-    source_snapshots = _source_snapshots(completed_attempts)
+    source_snapshots = (
+        source_snapshots_override
+        if source_snapshots_override is not None
+        else _source_snapshots(completed_attempts)
+    )
+    source_snapshots = await _attach_contact_candidates(claimed.company_id, source_snapshots)
 
     input_hash = _compute_input_hash(source_snapshots)
     first_attempt_number = await _next_attempt_number(claimed.job_id)
@@ -330,6 +357,7 @@ async def run_ai_analysis(
             # Step 4: Validate structured AI response.
             validated_output = OpportunityAnalysisOutput.model_validate(raw_output)
             _validate_evidence_references(validated_output, source_snapshots)
+            _validate_contact_approaches(validated_output, source_snapshots)
 
             # Step 5: Successful validation. Create assessment and promote company fields.
             async with SessionFactory() as session:
@@ -431,6 +459,27 @@ async def run_ai_analysis(
             )
 
 
+async def run_current_company_ai_retry(claimed: ClaimedJob) -> None:
+    """Run AI-only reanalysis from current canonical data without refetching sources."""
+    source_snapshots = await _build_current_company_snapshot(claimed.company_id)
+    if not source_snapshots:
+        async with SessionFactory() as session:
+            async with session.begin():
+                await finish_job_failed(
+                    session,
+                    job_id=claimed.job_id,
+                    company_id=claimed.company_id,
+                    failure_code="NO_CURRENT_COMPANY_DATA",
+                    failure_detail="No current company data is available for AI analysis.",
+                )
+        return
+    await run_ai_analysis(
+        claimed,
+        trigger=AnalysisTrigger.MANUAL_AI_RETRY,
+        source_snapshots_override=source_snapshots,
+    )
+
+
 async def queue_manual_ai_retry(
     session: AsyncSession,
     *,
@@ -528,7 +577,9 @@ async def run_manual_ai_retry(claimed: ClaimedManualAiAttempt) -> None:
         )
         return
 
-    source_snapshots = _source_snapshots(completed_attempts)
+    source_snapshots = await _attach_contact_candidates(
+        claimed.company_id, _source_snapshots(completed_attempts)
+    )
     request = AnalysisRequest(
         attempt_id=claimed.attempt_id,
         job_id=claimed.job_id,
@@ -547,6 +598,7 @@ async def run_manual_ai_retry(claimed: ClaimedManualAiAttempt) -> None:
         output_digest = hashlib.sha256(serialized.encode()).hexdigest()
         validated_output = OpportunityAnalysisOutput.model_validate(raw_output)
         _validate_evidence_references(validated_output, source_snapshots)
+        _validate_contact_approaches(validated_output, source_snapshots)
 
         async with SessionFactory() as session:
             async with session.begin():
@@ -653,6 +705,128 @@ async def _fail_manual_attempt(
 # ---------------------------------------------------------------------------
 
 
+async def _build_current_company_snapshot(company_id: uuid.UUID) -> list[dict]:
+    """Build one auditable evidence snapshot from the latest stored company state."""
+    async with SessionFactory() as session:
+        company = await session.get(Company, company_id)
+        if company is None:
+            return []
+        manual_override_fields = sorted(
+            set(
+                (
+                    await session.scalars(
+                        select(FieldProvenance.field_name).where(
+                            FieldProvenance.company_id == company_id,
+                            FieldProvenance.origin == DataOrigin.MANUAL,
+                        )
+                    )
+                ).all()
+            )
+        )
+        contacts = list(
+            (
+                await session.scalars(
+                    select(Contact).where(Contact.company_id == company_id)
+                )
+            ).all()
+        )
+        signals = list(
+            (
+                await session.scalars(select(Signal).where(Signal.company_id == company_id))
+            ).all()
+        )
+
+        updated_at = company.updated_at or company.created_at
+        evidence_ref = f"company-current:{company.id}:{updated_at.isoformat()}"
+        current_fields = canonical_fields(company).model_dump(
+            mode="json",
+            by_alias=True,
+            exclude={
+                # A retry must reassess the latest factual company data. Feeding the previous
+                # assessment back as evidence can anchor Gemini to stale conclusions after a
+                # manual edit (for example, an old employee count repeated in fitNote).
+                "fit_score",
+                "company_stage",
+                "potential_fit",
+                "tech_stack",
+                "bant_timeline",
+                "budget_evidence",
+                "fit_note",
+                "bg_summary",
+                "bg_overview",
+                "bg_business_model",
+                "bg_market_growth",
+                "bg_tech_team",
+                "bg_tech_landscape",
+                "bg_pain_points",
+                "bg_roadmap",
+                "bg_call_brief",
+            },
+        )
+        if company.budget_signal_origin == DataOrigin.AI:
+            current_fields.pop("budgetSignal", None)
+            current_fields.pop("budgetSignalOrigin", None)
+        manual_keys = {_normalized_evidence_key(field) for field in manual_override_fields}
+        additional_fields = {
+            key: value
+            for key, value in (company.additional_fields or {}).items()
+            if not _conflicts_with_manual_value(key, manual_keys)
+        }
+        return [
+            {
+                "evidence_ref": evidence_ref,
+                "source_type": "CURRENT_COMPANY",
+                "source_reliability": "LATEST_STORED_RECORD",
+                "source_url": company.website,
+                "observed_at": updated_at.isoformat(),
+                "data_authority": {
+                    "canonicalFields": "LATEST_SAVED_VALUES",
+                    "manualOverrideFields": manual_override_fields,
+                    "priorAiAssessmentIncluded": False,
+                },
+                "normalized_data": {
+                    "canonicalFields": current_fields,
+                    "additionalFields": additional_fields,
+                },
+                "supporting_evidence": {
+                    "contacts": [
+                        {
+                            "contactId": str(contact.id),
+                            "name": contact.name,
+                            "title": contact.title,
+                            "linkedinUrl": contact.linkedin_url,
+                            "decisionMakingRole": contact.decision_making_role,
+                        }
+                        for contact in contacts
+                    ],
+                    "signals": [
+                        {
+                            "type": signal.signal_type,
+                            "content": signal.content,
+                            "eventDate": signal.event_date.isoformat()
+                            if signal.event_date
+                            else None,
+                            "sourceUrl": signal.source_url,
+                        }
+                        for signal in signals
+                    ],
+                },
+            }
+        ]
+
+
+def _normalized_evidence_key(value: str) -> str:
+    return "".join(character for character in value.casefold() if character.isalnum())
+
+
+def _conflicts_with_manual_value(key: str, manual_keys: set[str]) -> bool:
+    normalized = _normalized_evidence_key(key)
+    return any(
+        normalized == manual or normalized.startswith(manual) or manual.startswith(normalized)
+        for manual in manual_keys
+    )
+
+
 async def _load_successful_attempts(job_id: uuid.UUID) -> list[SourceAttempt]:
     """Retrieve all successful source attempts linked to this job."""
     async with SessionFactory() as session:
@@ -678,6 +852,44 @@ def _source_snapshots(attempts: list[SourceAttempt]) -> list[dict]:
     return build_source_snapshots(attempts)
 
 
+async def _attach_contact_candidates(
+    company_id: uuid.UUID, source_snapshots: list[dict]
+) -> list[dict]:
+    """Attach stable contact IDs so AI guidance can be persisted to real contacts only."""
+    if not source_snapshots:
+        return source_snapshots
+    async with SessionFactory() as session:
+        contacts = list(
+            (
+                await session.scalars(
+                    select(Contact).where(Contact.company_id == company_id).order_by(Contact.id)
+                )
+            ).all()
+        )
+    if not contacts:
+        return source_snapshots
+
+    snapshots = [dict(snapshot) for snapshot in source_snapshots]
+    refs_by_attempt = {
+        str(snapshot.get("source_attempt_id")): snapshot["evidence_ref"]
+        for snapshot in snapshots
+        if snapshot.get("source_attempt_id")
+    }
+    fallback_ref = snapshots[0]["evidence_ref"]
+    snapshots[0]["contact_candidates"] = [
+        {
+            "contactId": str(contact.id),
+            "name": contact.name,
+            "title": contact.title,
+            "linkedinUrl": contact.linkedin_url,
+            "decisionMakingRole": contact.decision_making_role,
+            "evidenceRef": refs_by_attempt.get(str(contact.source_attempt_id), fallback_ref),
+        }
+        for contact in contacts
+    ]
+    return snapshots
+
+
 def _validate_evidence_references(
     output: OpportunityAnalysisOutput,
     source_snapshots: list[dict],
@@ -688,10 +900,40 @@ def _validate_evidence_references(
         for item in output.fieldEvidence
         for evidence_ref in item.evidenceRefs
     }
+    cited.update(
+        evidence_ref
+        for item in output.contactApproaches
+        for evidence_ref in item.evidenceRefs
+    )
     unknown = sorted(cited - allowed)
     if unknown:
         raise AiOutputContractError(
             f"AI output cited unknown evidence references: {', '.join(unknown)}"
+        )
+
+
+def _validate_contact_approaches(
+    output: OpportunityAnalysisOutput,
+    source_snapshots: list[dict],
+) -> None:
+    expected = {
+        str(contact["contactId"])
+        for snapshot in source_snapshots
+        for contact in snapshot.get("contact_candidates", [])
+    }
+    actual = {str(item.contactId) for item in output.contactApproaches}
+    if len(actual) != len(output.contactApproaches):
+        raise AiOutputContractError("AI output returned duplicate contact approach IDs.")
+    if actual != expected:
+        missing = sorted(expected - actual)
+        unknown = sorted(actual - expected)
+        details = []
+        if missing:
+            details.append(f"missing contacts: {', '.join(missing)}")
+        if unknown:
+            details.append(f"unknown contacts: {', '.join(unknown)}")
+        raise AiOutputContractError(
+            "AI contact approaches do not match supplied contacts (" + "; ".join(details) + ")."
         )
 
 
@@ -781,6 +1023,7 @@ async def _create_and_promote_assessment(
     session.add(assessment)
     await session.flush()
     await _promote_company_fields(session, company_id, assessment, attempt_id)
+    await _promote_contact_approaches(session, company_id, attempt_id, output.contactApproaches)
     return assessment
 
 
@@ -866,3 +1109,25 @@ async def _promote_company_fields(
             observed_at=now,
         )
         session.add(provenance)
+
+
+async def _promote_contact_approaches(
+    session: AsyncSession,
+    company_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    approaches: list[ContactApproach],
+) -> None:
+    """Promote validated guidance only to contacts belonging to this company."""
+    for item in approaches:
+        result = await session.execute(
+            update(Contact)
+            .where(Contact.id == item.contactId, Contact.company_id == company_id)
+            .values(
+                approach_hint=item.approach,
+                approach_analysis_attempt_id=attempt_id,
+            )
+        )
+        if result.rowcount != 1:
+            raise AiOutputContractError(
+                f"Contact {item.contactId} is no longer available for approach promotion."
+            )

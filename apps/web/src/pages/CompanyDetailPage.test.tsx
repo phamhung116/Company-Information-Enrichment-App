@@ -9,7 +9,9 @@ afterEach(() => vi.restoreAllMocks())
 describe('CompanyDetailPage', () => {
   it('keeps the prototype sections, empty fields and all source rows visible before enrichment', async () => {
     vi.spyOn(api, 'company').mockResolvedValue(companyFixture())
-    const startEnrichment = vi.spyOn(api, 'startEnrichment').mockResolvedValue({})
+    const startEnrichment = vi.spyOn(api, 'startEnrichment').mockResolvedValue({
+      id: 'job-1', companyId: 'company-1', jobType: 'INITIAL', parentJobId: null, status: 'PENDING',
+    })
     const onTitleChange = vi.fn()
 
     render(<CompanyDetailPage companyId="company-1" onTitleChange={onTitleChange} />)
@@ -36,13 +38,14 @@ describe('CompanyDetailPage', () => {
       expect(sourceView.getByText(label)).toBeInTheDocument()
     }
     expect(sourceView.getAllByText('Đang chờ')).toHaveLength(4)
-    expect(screen.getAllByText('Chưa có').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Chưa có — sẽ được enrich').length).toBeGreaterThan(0)
     expect(screen.queryByText(/^Cập nhật /)).not.toBeInTheDocument()
     expect(onTitleChange).toHaveBeenCalledWith('Acme')
 
     fireEvent.click(screen.getByRole('button', { name: 'Enrich ngay' }))
     await waitFor(() => expect(startEnrichment).toHaveBeenCalledWith('company-1'))
-    expect(await screen.findByText('Đang enrich…')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Tiến độ enrichment' })).toBeInTheDocument()
+    expect(screen.getByText('Đọc website công ty')).toBeInTheDocument()
   })
 
   it('shows traceable AI evidence on click without changing the prototype section order', async () => {
@@ -56,7 +59,87 @@ describe('CompanyDetailPage', () => {
     expect(screen.getByText('Suy luận')).toBeInTheDocument()
     expect(screen.getByText('Độ tin cậy: 80%')).toBeInTheDocument()
     expect(screen.getByText('Quy mô và nhu cầu kỹ thuật phù hợp với prompt.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Website' })).toHaveAttribute('href', 'https://acme.example')
+    const evidenceDetails = evidenceControl.closest('details')
+    expect(evidenceDetails).not.toBeNull()
+    expect(within(evidenceDetails!).getByText('Website')).toBeInTheDocument()
+    expect(within(evidenceDetails!).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('shows real queued progress immediately instead of the enrich button', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue({
+      ...companyFixture(),
+      enrichmentProgress: {
+        jobId: 'job-queued', jobType: 'INITIAL', jobStatus: 'PENDING', parentJobId: null,
+        analysisStatus: null, analysisTrigger: null,
+      },
+    })
+
+    render(<CompanyDetailPage companyId="company-1" />)
+
+    expect(await screen.findByRole('region', { name: 'Tiến độ enrichment' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enrich ngay' })).not.toBeInTheDocument()
+    const websiteStep = screen.getByText('Đọc website công ty').closest('.enrichment-step')
+    expect(websiteStep).toHaveClass('active')
+  })
+
+  it('edits a crawled field with explicit apply and cancel controls', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue(enrichedCompanyFixture())
+    const update = vi.spyOn(api, 'updateCompany').mockImplementation(async (_id, payload) => ({
+      ...enrichedCompanyFixture(),
+      canonicalFields: { ...enrichedCompanyFixture().canonicalFields, industry: payload.industry as string },
+      manuallyEdited: true,
+    }))
+
+    render(<CompanyDetailPage companyId="company-1" />)
+    await screen.findByRole('heading', { name: 'Quy mô & phân loại' })
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa Ngành' }))
+    expect(screen.getByRole('button', { name: 'Hủy' })).toBeInTheDocument()
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Enterprise AI' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }))
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith('company-1', { industry: 'Enterprise AI' }))
+    expect(await screen.findByText('Enterprise AI')).toBeInTheDocument()
+  })
+
+  it('queues AI retry for an enriched company and keeps current assessment visible', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue(enrichedCompanyFixture())
+    const retry = vi.spyOn(api, 'retryCompanyAi').mockResolvedValue({
+      id: 'job-retry', companyId: 'company-1', jobType: 'AI_RETRY', parentJobId: 'job-1', status: 'PENDING',
+    })
+
+    render(<CompanyDetailPage companyId="company-1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Chạy lại AI' }))
+
+    await waitFor(() => expect(retry).toHaveBeenCalledWith('company-1'))
+    expect(screen.getByText('Cơ hội hợp tác')).toBeInTheDocument()
+    expect(screen.getByText('Đang phân tích lại bằng AI')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Chạy lại AI' })).not.toBeInTheDocument()
+  })
+
+  it('edits a crawl source and can retry enrichment with the saved target', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue(enrichedCompanyFixture())
+    const update = vi.spyOn(api, 'updateCompany').mockImplementation(async (_id, payload) => ({
+      ...enrichedCompanyFixture(),
+      sourceTargets: {
+        ...enrichedCompanyFixture().sourceTargets,
+        careers: payload.sourceTargets?.careers ?? null,
+      },
+    }))
+    const retry = vi.spyOn(api, 'retrySources').mockResolvedValue({
+      id: 'job-enrich-retry', companyId: 'company-1', jobType: 'SOURCE_RETRY', parentJobId: 'job-1', status: 'PENDING',
+    })
+
+    render(<CompanyDetailPage companyId="company-1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Chỉnh sửa nguồn Tuyển dụng' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'https://acme.example/jobs' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }))
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith('company-1', {
+      sourceTargets: { careers: 'https://acme.example/jobs' },
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry enrich' }))
+    await waitFor(() => expect(retry).toHaveBeenCalledWith('job-1', ['CAREERS']))
   })
 })
 
@@ -65,6 +148,7 @@ function enrichedCompanyFixture(): CompanyDetail {
   return {
     ...company,
     enrichmentStatus: 'DONE',
+    sourceTargets: { website: 'https://acme.example', linkedin: null, careers: null, news: null },
     sources: [{
       id: 'source-1', source: 'WEBSITE', addressOrIdentifier: 'https://acme.example',
       status: 'COMPLETED', attemptNumber: 1, usage: 'COLLECTED', owningJobId: 'job-1',
@@ -97,6 +181,7 @@ function companyFixture(): CompanyDetail {
     analysisAttemptId: null,
     createdAt: '2026-08-11T00:00:00Z',
     updatedAt: '2026-08-11T00:00:00Z',
+    sourceTargets: { website: null, linkedin: null, careers: null, news: 'https://news.google.com/search?q=Acme' },
     sourceUrls: [],
     sources: [],
     people: [],

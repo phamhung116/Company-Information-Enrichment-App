@@ -7,6 +7,7 @@ import pytest
 from app.enrichment.analysis import (
     AiOutputContractError,
     OpportunityAnalysisOutput,
+    _validate_contact_approaches,
     _validate_evidence_references,
 )
 from app.enrichment.evidence import build_source_snapshots
@@ -91,6 +92,31 @@ def test_ai_output_may_only_cite_references_supplied_to_that_attempt() -> None:
         _validate_evidence_references(
             output,
             [{"evidence_ref": "source-attempt:actual"}],
+        )
+
+
+def test_contact_approaches_must_cover_only_supplied_real_contacts() -> None:
+    contact_id = uuid.uuid4()
+    evidence_ref = "source-attempt:actual"
+    payload = _core_output(evidence_ref).model_dump(mode="json")
+    payload["contactApproaches"] = [
+        {
+            "contactId": str(uuid.uuid4()),
+            "approach": "Invented contact guidance.",
+            "evidenceRefs": [evidence_ref],
+        }
+    ]
+    output = OpportunityAnalysisOutput.model_validate(payload)
+
+    with pytest.raises(AiOutputContractError, match="do not match supplied contacts"):
+        _validate_contact_approaches(
+            output,
+            [
+                {
+                    "evidence_ref": evidence_ref,
+                    "contact_candidates": [{"contactId": str(contact_id)}],
+                }
+            ],
         )
 
 

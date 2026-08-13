@@ -1,4 +1,4 @@
-"""INITIAL job orchestration for source collection.
+"""INITIAL and selective SOURCE_RETRY orchestration for source collection.
 
 Workflow per spec.md §US2 / plan.md §Initial enrichment and completion:
 
@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.protocols import (
@@ -39,7 +40,9 @@ from app.adapters.protocols import (
     SourceRequest,
     SourceResult,
     WebsiteAdapter,
+    failed_result,
 )
+from app.companies.source_targets import resolve_source_targets
 from app.enrichment.merge import (
     apply_financial_extraction,
     apply_source_merge,
@@ -47,10 +50,10 @@ from app.enrichment.merge import (
     persist_source_attempt_failed,
     persist_source_attempt_skipped,
 )
-from app.enrichment.queue import ClaimedJob, finish_job_failed
+from app.enrichment.queue import ClaimedJob, finish_job_failed, finish_source_retry_no_change
 from app.enrichment.validation import validate_company_for_recovery
 from app.infrastructure.db import SessionFactory
-from app.models.enums import SourceStatus, SourceType, SourceUsage
+from app.models.enums import JobType, SourceStatus, SourceType, SourceUsage
 from app.models.tables import Company, JobSourceInput, SourceAttempt
 
 logger = logging.getLogger("company_enrichment.enrichment.orchestrator")
@@ -81,7 +84,7 @@ class AdapterSet:
 
 
 class InitialJobOrchestrator:
-    """Orchestrates INITIAL enrichment job source collection.
+    """Orchestrates initial or explicitly selected retry source collection.
 
     Each source adapter is called concurrently. Partial success is preserved:
     if website COMPLETES and linkedin FAILS, the website data survives.
@@ -95,7 +98,7 @@ class InitialJobOrchestrator:
         self._adapters = adapters
 
     async def run(self, claimed: ClaimedJob) -> None:
-        """Execute all source collection for a claimed INITIAL job.
+        """Execute initial collection or only the selected retry sources.
 
         Fetches company, creates source attempts, collects sources concurrently,
         merges results, and calls finish_job_done or finish_job_failed.
@@ -142,13 +145,18 @@ class InitialJobOrchestrator:
                     if should_recover:
                         await self._run_recovery(session, claimed, completed_attempt_ids)
 
-        # Phase 5: Register all attempts as job_source_inputs.
+        # Phase 5: Register new attempts and unchanged successful source snapshots.
         all_attempt_ids = [spec.attempt_id for spec in attempt_specs]
         await self._register_job_source_inputs(claimed, all_attempt_ids)
+        reused_attempt_ids = await self._register_reused_source_inputs(claimed)
 
         # Phase 6: Evaluate completion and delegate to AI (T036 hook).
         has_completed = bool(completed_attempt_ids)
-        await self._evaluate_completion(claimed, has_completed=has_completed)
+        await self._evaluate_completion(
+            claimed,
+            has_completed=has_completed,
+            has_reused=bool(reused_attempt_ids),
+        )
 
     # ------------------------------------------------------------------
     # Phase 1 – Create source attempts
@@ -167,7 +175,13 @@ class InitialJobOrchestrator:
                 specs: list[_AttemptSpec] = []
                 deadline = datetime.now(tz=UTC) + timedelta(seconds=_SOURCE_DEADLINE_SECONDS)
 
+                selected = set(claimed.selected_retry_sources)
                 for source_type, target, adapter in self._source_targets(company):
+                    if (
+                        claimed.job_type == JobType.SOURCE_RETRY
+                        and source_type.value not in selected
+                    ):
+                        continue
                     attempt = SourceAttempt(
                         company_id=claimed.company_id,
                         owning_job_id=claimed.job_id,
@@ -194,16 +208,13 @@ class InitialJobOrchestrator:
 
     def _source_targets(self, company: Company) -> list[tuple[SourceType, str | None, Any]]:
         """Return (source_type, target_url, adapter) for all configured sources."""
-        pairs = []
-        if self._adapters.website is not None:
-            pairs.append((SourceType.WEBSITE, company.website, self._adapters.website))
-        if self._adapters.linkedin is not None:
-            pairs.append((SourceType.LINKEDIN, company.linkedin, self._adapters.linkedin))
-        if self._adapters.careers is not None:
-            pairs.append((SourceType.CAREERS, company.website, self._adapters.careers))
-        if self._adapters.news is not None:
-            pairs.append((SourceType.NEWS, company.website, self._adapters.news))
-        return pairs
+        targets = resolve_source_targets(company)
+        return [
+            (SourceType.WEBSITE, targets["website"], self._adapters.website),
+            (SourceType.LINKEDIN, targets["linkedin"], self._adapters.linkedin),
+            (SourceType.CAREERS, targets["careers"], self._adapters.careers),
+            (SourceType.NEWS, targets["news"], self._adapters.news),
+        ]
 
     # ------------------------------------------------------------------
     # Phase 2 – Run adapters concurrently
@@ -217,8 +228,15 @@ class InitialJobOrchestrator:
         """Run each adapter concurrently, returning a map of attempt_id → result."""
 
         async def _collect_one(spec: "_AttemptSpec") -> tuple[uuid.UUID, SourceResult | None]:
-            if not spec.has_target or spec.adapter is None:
+            if not spec.has_target:
                 return spec.attempt_id, None  # will be SKIPPED
+            if spec.adapter is None:
+                return spec.attempt_id, failed_result(
+                    spec.source_type,
+                    failure_code=FailureCode.SOURCE_AUTH_REQUIRED,
+                    failure_detail="The source adapter is not configured.",
+                    observed_at=datetime.now(tz=UTC),
+                )
 
             request = SourceRequest(
                 attempt_id=spec.attempt_id,
@@ -242,8 +260,6 @@ class InitialJobOrchestrator:
                         "error": type(exc).__name__,
                     },
                 )
-                from app.adapters.protocols import failed_result
-
                 result = failed_result(
                     spec.source_type,
                     failure_code=FailureCode.SOURCE_UNAVAILABLE,
@@ -484,8 +500,6 @@ class InitialJobOrchestrator:
         async with SessionFactory() as session:
             async with session.begin():
                 # Load attempts to get source_type.
-                from sqlalchemy import select
-
                 rows = await session.execute(
                     select(SourceAttempt).where(SourceAttempt.id.in_(attempt_ids))
                 )
@@ -496,16 +510,74 @@ class InitialJobOrchestrator:
                         JobSourceInput(
                             job_id=claimed.job_id,
                             source_attempt_id=attempt.id,
-                            usage=SourceUsage.COLLECTED,
+                            usage=(
+                                SourceUsage.RETRIED
+                                if claimed.job_type == JobType.SOURCE_RETRY
+                                else SourceUsage.COLLECTED
+                            ),
                             source_type=attempt.source_type,
                         )
                     )
+
+    async def _register_reused_source_inputs(self, claimed: ClaimedJob) -> list[uuid.UUID]:
+        """Link unchanged latest COMPLETED snapshots without calling their adapters again."""
+        if claimed.job_type != JobType.SOURCE_RETRY:
+            return []
+
+        selected = set(claimed.selected_retry_sources)
+        async with SessionFactory() as session:
+            async with session.begin():
+                company = await session.get(Company, claimed.company_id)
+                if company is None:
+                    return []
+                current_targets = resolve_source_targets(company)
+                attempts = list(
+                    (
+                        await session.scalars(
+                            select(SourceAttempt)
+                            .where(
+                                SourceAttempt.company_id == claimed.company_id,
+                                SourceAttempt.status == SourceStatus.COMPLETED,
+                            )
+                            .order_by(
+                                SourceAttempt.finished_at.desc().nullslast(),
+                                SourceAttempt.id.desc(),
+                            )
+                        )
+                    ).all()
+                )
+
+                reused: list[uuid.UUID] = []
+                reused_types: set[SourceType] = set()
+                for attempt in attempts:
+                    if attempt.source_type.value in selected or attempt.source_type in reused_types:
+                        continue
+                    target = current_targets[attempt.source_type.value.lower()]
+                    if not _same_source_target(attempt.request_target, target):
+                        continue
+                    session.add(
+                        JobSourceInput(
+                            job_id=claimed.job_id,
+                            source_attempt_id=attempt.id,
+                            usage=SourceUsage.REUSED,
+                            source_type=attempt.source_type,
+                        )
+                    )
+                    reused.append(attempt.id)
+                    reused_types.add(attempt.source_type)
+                return reused
 
     # ------------------------------------------------------------------
     # Phase 6 – Completion policy + AI hook
     # ------------------------------------------------------------------
 
-    async def _evaluate_completion(self, claimed: ClaimedJob, *, has_completed: bool) -> None:
+    async def _evaluate_completion(
+        self,
+        claimed: ClaimedJob,
+        *,
+        has_completed: bool,
+        has_reused: bool,
+    ) -> None:
         """Apply the DONE/FAILED completion policy.
 
         At least 1 COMPLETED source → proceed to AI analysis (T036).
@@ -513,6 +585,23 @@ class InitialJobOrchestrator:
 
         The AI analysis result determines the final DONE/FAILED job state.
         """
+        if not has_completed and claimed.job_type == JobType.SOURCE_RETRY:
+            if has_reused and claimed.baseline_assessment_id is not None:
+                async with SessionFactory() as session:
+                    async with session.begin():
+                        await finish_source_retry_no_change(session, job_id=claimed.job_id)
+                return
+            async with SessionFactory() as session:
+                async with session.begin():
+                    await finish_job_failed(
+                        session,
+                        job_id=claimed.job_id,
+                        company_id=claimed.company_id,
+                        failure_code="NO_RETRY_SOURCE_COMPLETED",
+                        failure_detail="No selected retry source completed successfully.",
+                    )
+            return
+
         if not has_completed:
             logger.warning(
                 "orchestrator_no_completed_source",
@@ -546,6 +635,13 @@ class InitialJobOrchestrator:
         from app.enrichment.analysis import run_ai_analysis
 
         await run_ai_analysis(claimed)
+
+
+def _same_source_target(left: str | None, right: str | None) -> bool:
+    def normalize(value: str | None) -> str | None:
+        return value.strip().rstrip("/").casefold() if value and value.strip() else None
+
+    return normalize(left) == normalize(right)
 
 
 # ---------------------------------------------------------------------------

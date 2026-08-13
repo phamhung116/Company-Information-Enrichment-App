@@ -158,9 +158,36 @@ CSV preview stores raw/canonical/additional values and classifies every parseabl
 
 Allowed only after successful source collection and terminal AI failure. It creates a new `MANUAL_AI_RETRY` analysis attempt linked to the job, reuses its successful snapshot inputs, and invokes no source adapter. Failed attempts remain auditable. Only valid output promotes a new assessment; failure retains any previous valid active assessment. A job failed solely for AI may use the sole recovery transition `FAILED → DONE` after the valid manual attempt, without an ENRICHING/source-work transition.
 
-### Failed-source retry from a terminal job
+### Current-data AI reanalysis
 
-The API validates selected sources are FAILED on the terminal parent and creates a `SOURCE_RETRY` child with `parentJobId`, selected types, reason, baseline assessment, and prompt snapshot. Parent job and its attempts stay terminal/immutable. The child references parent COMPLETED snapshots as REUSED and fetches only selected sources.
+Company Detail may queue an `AI_RETRY` child after at least one source has COMPLETED and while no job
+is active. This path invokes no source adapter. The worker snapshots the latest stored company,
+additional-field, contact, and signal data so saved manual edits participate in analysis, and runs the
+prompt captured when the child was created. The snapshot marks manual overrides as authoritative and
+excludes prior AI assessment/projection fields so stale synthesized conclusions cannot override newly
+saved facts. The previous assessment stays active until valid output is atomically promoted. This is
+distinct from the terminal-failure manual retry above, which intentionally
+reuses its original job inputs and prompt.
+
+### Manual company-field updates
+
+`PATCH /companies/{companyId}` accepts only the documented non-AI canonical fields. It performs
+partial validation, repeats duplicate normalization for identity changes, sets `manuallyEdited`, and
+appends MANUAL field provenance. AI assessment and synthesized-context fields remain prompt-owned.
+
+The same operation accepts a partial `sourceTargets` object. Website and LinkedIn changes flow
+through canonical identity validation; Careers and News overrides use the dedicated company
+`source_targets` JSON object so runtime crawl configuration never pollutes CSV `additionalFields`.
+Company Detail resolves all four effective targets. After initial source attempts exist, retry uses a
+SOURCE_RETRY child; the INITIAL operation cannot be used to refetch every source. The client submits
+only sources whose target changed or whose latest attempt is FAILED.
+
+### Selective source retry from a terminal job
+
+The API validates each selected source either has a changed current target or a latest FAILED attempt,
+then creates a `SOURCE_RETRY` child with `parentJobId`, selected types, reason, baseline assessment,
+and prompt snapshot. Parent job and its attempts stay terminal/immutable. The child references
+unchanged COMPLETED snapshots as REUSED and fetches only selected sources.
 
 - Useful new retry data: combine reused and new snapshots, rerun AI, and promote only on valid output.
 - No useful new data: child ends `DONE/NO_CHANGE` with no AI call or projection mutation only when its
@@ -184,7 +211,7 @@ The coordinator enforces global concurrency and request-start interval. Expiring
 
 ## AI Output Mapping
 
-`data-model.md` is the authoritative mapping table. It explicitly maps `opportunityTypes → opportunity_types → potentialFit`, `callBrief → call_brief → bgCallBrief`, `budgetSignal` with AI origin, every `background.* → bg_* → bg*`, `fieldEvidence → field_evidence → opportunityAssessment.fieldEvidence`, other potential-fit fields, provenance, analysis attempt, and assessment version. Implementation tasks must use that table and may not infer names.
+`data-model.md` is the authoritative mapping table. It explicitly maps `opportunityTypes → opportunity_types → potentialFit`, `callBrief → call_brief → bgCallBrief`, `budgetSignal` with AI origin, every `background.* → bg_* → bg*`, `fieldEvidence → field_evidence → opportunityAssessment.fieldEvidence`, `contactApproaches[].approach → contacts.approach_hint → Contact.approachHint`, other potential-fit fields, provenance, analysis attempt, and assessment version. Implementation tasks must use that table and may not infer names.
 
 ## API and Error Strategy
 

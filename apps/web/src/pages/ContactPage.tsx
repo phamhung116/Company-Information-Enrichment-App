@@ -45,7 +45,9 @@ export function ContactPage({ companyId, contactId, onTitleChange }: { companyId
       </section>
       <section className="card detail-section contact-approach">
         <h2>Gợi ý tiếp cận</h2>
-        <p>{contact.decisionMakingRole || contact.title ? `Tiếp cận theo vai trò ${contact.decisionMakingRole || contact.title}. Nên nêu ngắn gọn giá trị liên quan đến trách nhiệm của họ.` : 'Tiếp cận ngắn gọn, nêu rõ vấn đề kinh doanh và lý do liên hệ.'}</p>
+        <p className={contact.approachHint ? undefined : 'missing-value'}>
+          {contact.approachHint || 'Chưa có'}
+        </p>
       </section>
     </div>
   )

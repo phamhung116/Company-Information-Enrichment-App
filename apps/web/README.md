@@ -32,4 +32,6 @@ Vite runs on `http://localhost:5173` and proxies API calls to `http://localhost:
 - Company and contact detail views.
 - CSV drag/drop, preview, valid/invalid/duplicate reporting, confirm, and cancel.
 
-Prompt settings and manual enrichment actions are not rendered because the current backend does not expose those APIs.
+- Company fields and crawl targets can be corrected with explicit Apply/Cancel actions.
+- Retry enrichment uses the latest targets; AI-only retry uses the latest stored factual data.
+- Prompt settings support edit, version activation, and reset to the immutable system default copy.

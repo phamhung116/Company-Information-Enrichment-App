@@ -1,6 +1,8 @@
 import type {
   ApiProblem,
   CompanyDetail,
+  CompanyUpdatePayload,
+  EnrichmentJob,
   CompanyPage,
   CompanySummary,
   Contact,
@@ -65,11 +67,20 @@ export const api = {
     return request<CompanyPage>(`/companies?${query}`)
   },
   company: (id: string) => request<CompanyDetail>(`/companies/${id}`),
+  updateCompany: (id: string, payload: CompanyUpdatePayload) => request<CompanyDetail>(`/companies/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  }),
   deleteCompanies: (companyIds: string[]) => request<{ deletedCount: number; deletedCompanyIds: string[] }>('/companies', {
     method: 'DELETE',
     body: JSON.stringify({ companyIds }),
   }),
-  startEnrichment: (id: string) => request<unknown>(`/companies/${id}/enrichment`, { method: 'POST' }),
+  startEnrichment: (id: string) => request<EnrichmentJob>(`/companies/${id}/enrichment`, { method: 'POST' }),
+  retrySources: (jobId: string, sources: string[]) => request<EnrichmentJob>(`/enrichment-jobs/${jobId}/source-retries`, {
+    method: 'POST',
+    body: JSON.stringify({ sources }),
+  }),
+  retryCompanyAi: (id: string) => request<EnrichmentJob>(`/companies/${id}/ai-retries`, { method: 'POST' }),
   contact: (companyId: string, contactId: string) =>
     request<Contact>(`/companies/${companyId}/contacts/${contactId}`),
   createCompany: (payload: { name: string; website?: string; linkedin?: string }) =>

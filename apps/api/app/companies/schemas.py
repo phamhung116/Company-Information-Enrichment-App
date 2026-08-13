@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import BudgetSignal, EnrichmentStatus
 
@@ -33,6 +33,63 @@ class CompanyCreate(ApiModel):
         if not value:
             raise ValueError("name must not be blank")
         return value
+
+
+class CompanyUpdate(ApiModel):
+    name: str | None = Field(default=None, min_length=1, max_length=500)
+    website: AnyHttpUrl | None = None
+    linkedin: AnyHttpUrl | None = None
+    facebook: AnyHttpUrl | None = None
+    twitter: AnyHttpUrl | None = None
+    company_phone: str | None = Field(default=None, max_length=128)
+    street: str | None = None
+    city: str | None = Field(default=None, max_length=255)
+    state: str | None = Field(default=None, max_length=255)
+    country: str | None = Field(default=None, max_length=255)
+    postcode: str | None = Field(default=None, max_length=64)
+    industry: str | None = None
+    employee_count: int | None = Field(default=None, ge=0)
+    founded_year: int | None = None
+    sic_codes: list[str] | None = None
+    naics_codes: list[str] | None = None
+    keywords: list[str] | None = None
+    technologies: list[str] | None = None
+    parent_company_name: str | None = None
+    retail_locations: int | None = Field(default=None, ge=0)
+    annual_revenue_usd: float | None = Field(default=None, ge=0)
+    total_funding: float | None = Field(default=None, ge=0)
+    latest_funding_round: str | None = None
+    latest_funding_amount: float | None = Field(default=None, ge=0)
+    last_raised_at: date | None = None
+    source_targets: "SourceTargetsUpdate | None" = None
+
+    @model_validator(mode="after")
+    def require_one_field(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one company field must be supplied")
+        if "name" in self.model_fields_set and (self.name is None or not self.name.strip()):
+            raise ValueError("name must not be blank")
+        return self
+
+
+class SourceTargetsUpdate(ApiModel):
+    website: AnyHttpUrl | None = None
+    linkedin: AnyHttpUrl | None = None
+    careers: AnyHttpUrl | None = None
+    news: AnyHttpUrl | None = None
+
+    @model_validator(mode="after")
+    def require_one_target(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one source target must be supplied")
+        return self
+
+
+class SourceTargets(ApiModel):
+    website: str | None
+    linkedin: str | None
+    careers: str | None
+    news: str | None
 
 
 class CompanyBulkDelete(ApiModel):
@@ -111,6 +168,16 @@ class CompanySummary(ApiModel):
     updated_at: datetime
 
 
+class EnrichmentProgress(ApiModel):
+    job_id: uuid.UUID
+    job_type: str
+    job_status: EnrichmentStatus
+    parent_job_id: uuid.UUID | None
+    selected_retry_sources: list[str]
+    analysis_status: str | None
+    analysis_trigger: str | None
+
+
 class SourceAttemptResponse(ApiModel):
     id: uuid.UUID
     source: str
@@ -146,6 +213,8 @@ class ContactResponse(ApiModel):
     email_kind: str | None
     linkedin_url: str | None
     decision_making_role: str | None
+    approach_hint: str | None
+    approach_analysis_attempt_id: uuid.UUID | None
     source: str | None = None
 
 
@@ -158,12 +227,14 @@ class SignalResponse(ApiModel):
 
 
 class CompanyDetail(CompanySummary):
+    source_targets: SourceTargets
     source_urls: list[str]
     sources: list[SourceAttemptResponse]
     people: list[ContactResponse]
     signals: list[SignalResponse]
     opportunity_assessment: dict[str, Any] | None
     canonical_field_states: dict[str, str]
+    enrichment_progress: EnrichmentProgress | None
 
 
 class EnrichmentJobResponse(ApiModel):

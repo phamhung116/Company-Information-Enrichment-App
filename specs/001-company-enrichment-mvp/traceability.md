@@ -34,7 +34,7 @@ Code reality note: some task IDs in `tasks.md` have already been implemented in 
 | AC-022 | PENDING import trigger | T045, T047 | T041/T047 `test_imported_companies_remain_pending` | Complete |
 | AC-023 | additional-field contract/JSONB/API | T043, T045, T050 | T042/T049 `test_known_additional_round_trip` | Complete |
 | AC-024 | generic unknown/empty JSONB/API | T043, T045, T050 | T042/T049 `test_unknown_and_empty_additional_round_trip` | Complete |
-| AC-025 | contact schema/projection | T051–T052 | T048 `test_contact_detail_shape` | Complete |
+| AC-025 | contact schema/projection and AI `contactApproaches` promotion | T048, T051–T052 | AI retry persistence test + ContactPage regression test | Complete |
 | AC-026 | assessment schema/mapping/detail | T036, T050 | T027/T048 `test_assessment_detail_and_empty_opportunities` | Complete |
 | AC-027 | Foundation snapshot/history | T016–T017, T054–T056 | T053/T056 `test_running_job_keeps_prompt_snapshot` | Complete |
 | AC-028 | immutable default/reset-copy | T016, T054–T055 | T053 `test_reset_creates_new_default_copy_version` | Complete |
@@ -81,7 +81,7 @@ For AC-023 and AC-024: **Covered by backend contract and round-trip tests; front
 |---|---|---|---|---|
 | DONE with optional FAILED source when ≥1 source COMPLETED + valid AI | FR-011, FR-031, AC-008/009 | data model job transitions; OpenAPI status enums | T025, T035, T040 | Complete |
 | Source retry creates child; parent/success snapshots immutable | FR-017, AC-011 | `parent_job_id`, `job_source_inputs`, source-retry API | T026, T037, T039 | Complete |
-| Only selected failed sources fetched | FR-017, AC-011 | SourceRetryRequest/selected array | T026, T037 | Complete |
+| Only selected changed-target or latest-FAILED sources fetched | FR-017, AC-011 | SourceRetryRequest/selected array | T026, T037 | Complete |
 | Useful new source reruns AI; baseline-required no-change/failure retains projection | FR-017/031, AC-040/041 | child state model/NO_CHANGE | T026, T037, T040 | Complete |
 | AI-only retry creates attempt and no source calls | FR-017/020, AC-038 | AnalysisAttempt/AI retry API | T026, T038–T040 | Complete |
 | Valid manual AI retry resolves FAILED → DONE without source reopening | FR-017/031, AC-038 | job/AI-attempt transition model | T013, T026, T038–T040 | Complete |

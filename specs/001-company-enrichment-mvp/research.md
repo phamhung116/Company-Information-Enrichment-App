@@ -70,7 +70,10 @@ origin. AI UNKNOWN means insufficient evidence and is not a validation failure.
 
 ## R11: Immutable Job, Source, and AI Attempt History
 
-**Decision**: terminal jobs never reopen for source work. Failed-source retry creates a child job; it links parent successful snapshots and creates attempts only for selected failed sources. AI-only retry creates an analysis attempt on an existing job and no source attempts; valid output is the sole permitted FAILED → DONE status resolution.  
+**Decision**: terminal jobs never reopen for source work. Selective source retry creates a child job;
+it links unchanged successful snapshots and creates attempts only for selected sources whose target
+changed or whose latest attempt failed. AI-only retry creates an analysis attempt on an existing job
+and no source attempts; valid output is the sole permitted FAILED → DONE status resolution.
 **Why**: auditability and guaranteed preservation of successful data.  
 **No-change rule**: useful retry data triggers AI; no useful data completes the child as `DONE/NO_CHANGE` only when a valid baseline assessment remains active, otherwise it is `FAILED`; projection remains unchanged.  
 **Rejected**: mutate/requeue original job or source rows; refetch every source; replace current assessment before validation.

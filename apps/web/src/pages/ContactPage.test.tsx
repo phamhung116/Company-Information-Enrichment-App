@@ -6,7 +6,7 @@ import { ContactPage } from './ContactPage'
 afterEach(() => vi.restoreAllMocks())
 
 describe('ContactPage', () => {
-  it('shows contact source, title fallback and a non-empty approach hint', async () => {
+  it('shows the AI-generated contact approach without a hard-coded fallback', async () => {
     const onTitleChange = vi.fn()
     vi.spyOn(api, 'contact').mockResolvedValue({
       id: 'contact-1',
@@ -16,6 +16,8 @@ describe('ContactPage', () => {
       emailKind: 'PREDICTED',
       linkedinUrl: null,
       decisionMakingRole: null,
+      approachHint: 'Kết nối qua LinkedIn và đề cập nhu cầu mở rộng đội ngũ kỹ thuật.',
+      approachAnalysisAttemptId: 'analysis-1',
       source: 'LinkedIn',
     })
 
@@ -24,7 +26,8 @@ describe('ContactPage', () => {
     expect(await screen.findByText('Vai trò ra quyết định')).toBeInTheDocument()
     expect(screen.getAllByText('LinkedIn')).toHaveLength(2)
     expect(screen.getByRole('heading', { name: 'Gợi ý tiếp cận' })).toBeInTheDocument()
-    expect(screen.getByText(/Tiếp cận theo vai trò CTO/)).toBeInTheDocument()
+    expect(screen.getByText('Kết nối qua LinkedIn và đề cập nhu cầu mở rộng đội ngũ kỹ thuật.')).toBeInTheDocument()
+    expect(screen.queryByText(/Tiếp cận theo vai trò CTO/)).not.toBeInTheDocument()
     expect(screen.queryByText('Loại email')).not.toBeInTheDocument()
     expect(screen.queryByText('PREDICTED')).not.toBeInTheDocument()
     expect(onTitleChange).toHaveBeenCalledWith('Alex Tan')

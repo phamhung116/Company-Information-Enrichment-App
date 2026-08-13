@@ -11,10 +11,10 @@ Implemented foundation scope:
 - duplicate detection by website domain, LinkedIn company URL, then company name
 - persisted CSV preview, confirm, cancel, duplicate reporting, and generic additional-field round trip
 
-Company editing remains out of scope. Authenticated users can delete one or more selected companies
-after explicit confirmation; the operation also removes associated enrichment history atomically
-and rejects a selection containing pending or running enrichment. The worker consumes queued
-enrichment jobs and invokes the configured source and AI adapters.
+Authenticated users can edit factual company fields and effective Website, LinkedIn, Careers and
+News crawl targets with MANUAL provenance. Retrying enrichment creates new immutable source attempts;
+partial source failures remain visible and do not discard successful data. AI-only retry analyzes a
+fresh snapshot of the latest factual data without feeding the previous AI assessment back as evidence.
 
 ## Run
 

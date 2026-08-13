@@ -72,11 +72,16 @@ async def test_run_ai_analysis_success() -> None:
     mock_attempts = [_completed_source_attempt()]
 
     with (
-        patch(
-            "app.enrichment.analysis._load_successful_attempts",
-            new_callable=AsyncMock,
-            return_value=mock_attempts,
-        ),
+            patch(
+                "app.enrichment.analysis._load_successful_attempts",
+                new_callable=AsyncMock,
+                return_value=mock_attempts,
+            ),
+            patch(
+                "app.enrichment.analysis._attach_contact_candidates",
+                new_callable=AsyncMock,
+                side_effect=lambda _company_id, snapshots: snapshots,
+            ),
         patch("app.enrichment.analysis.get_settings") as mock_settings_fn,
         patch(
             "app.enrichment.analysis._calculate_next_assessment_version",
@@ -132,11 +137,16 @@ async def test_run_ai_analysis_empty_opportunities_succeeds() -> None:
     adapter = FakeAiEmptyOpportunitiesAdapter()
 
     with (
-        patch(
-            "app.enrichment.analysis._load_successful_attempts",
-            new_callable=AsyncMock,
-            return_value=mock_attempts,
-        ),
+            patch(
+                "app.enrichment.analysis._load_successful_attempts",
+                new_callable=AsyncMock,
+                return_value=mock_attempts,
+            ),
+            patch(
+                "app.enrichment.analysis._attach_contact_candidates",
+                new_callable=AsyncMock,
+                side_effect=lambda _company_id, snapshots: snapshots,
+            ),
         patch("app.enrichment.analysis.get_settings") as mock_settings_fn,
         patch("app.enrichment.analysis.FakeAiAnalysisAdapter", return_value=adapter),
         patch(
@@ -192,11 +202,16 @@ async def test_run_ai_analysis_malformed_retries_and_fails() -> None:
     adapter = FakeAiMalformedAdapter()
 
     with (
-        patch(
-            "app.enrichment.analysis._load_successful_attempts",
-            new_callable=AsyncMock,
-            return_value=mock_attempts,
-        ),
+            patch(
+                "app.enrichment.analysis._load_successful_attempts",
+                new_callable=AsyncMock,
+                return_value=mock_attempts,
+            ),
+            patch(
+                "app.enrichment.analysis._attach_contact_candidates",
+                new_callable=AsyncMock,
+                side_effect=lambda _company_id, snapshots: snapshots,
+            ),
         patch("app.enrichment.analysis.get_settings") as mock_settings_fn,
         patch("app.enrichment.analysis.FakeAiAnalysisAdapter", return_value=adapter),
         patch(

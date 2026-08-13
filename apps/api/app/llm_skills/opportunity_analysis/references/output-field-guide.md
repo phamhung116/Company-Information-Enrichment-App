@@ -25,6 +25,13 @@ Return exactly one JSON object with these top-level fields:
     "painPoints": null,
     "roadmap": null
   },
+  "contactApproaches": [
+    {
+      "contactId": "exact-contact-uuid-from-input",
+      "approach": "Concise evidence-grounded recommendation for this contact.",
+      "evidenceRefs": ["source-attempt:exact-id-from-input"]
+    }
+  ],
   "fieldEvidence": [
     {
       "fieldPath": "fitScore",
@@ -52,6 +59,10 @@ or any alias.
 - `callBrief`: practical sales-call guidance based on evidence and inferred opportunity.
 - `background.summary`: short synthesis, maximum 500 characters.
 - `background.*`: synthesize, do not copy long source passages.
+- `contactApproaches`: return exactly one item for every supplied `contact_candidates` contact and no
+  other person. Preserve the exact `contactId`; use the person's supplied role plus supported company
+  opportunities or signals. Do not invent personal facts, relationships, authority, or activity.
+  Return `[]` when no contact candidates are supplied.
 - `fieldEvidence`: one entry per required field and per populated optional field.
 
 For `fieldEvidence`:
@@ -98,7 +109,8 @@ Before returning JSON, validate mentally:
 3. Unique supported `opportunityTypes`; an empty array is valid.
 4. `budgetSignal` is `HIGH`, `MEDIUM`, `LOW`, or `UNKNOWN`.
 5. `background.summary` is at most 500 characters.
-6. No populated field lacks its required evidence item.
-7. No unknown or uncited claim is presented as verified.
-8. Every non-`UNKNOWN` evidence item has at least one ref; every `UNKNOWN` item has none.
-9. Empty `opportunityTypes` follows the explicit empty-result rule above.
+6. Contact approaches cover exactly the supplied contact IDs and cite only supplied refs.
+7. No populated field lacks its required evidence item.
+8. No unknown or uncited claim is presented as verified.
+9. Every non-`UNKNOWN` evidence item has at least one ref; every `UNKNOWN` item has none.
+10. Empty `opportunityTypes` follows the explicit empty-result rule above.
