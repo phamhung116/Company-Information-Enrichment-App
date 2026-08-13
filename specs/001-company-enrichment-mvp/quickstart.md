@@ -1,6 +1,6 @@
-# Quickstart: Company Enrichment Backend MVP
+# Quickstart: Company Enrichment MVP
 
-This is the planned run/verification contract; application code is not created by planning.
+This is the current run/verification contract for the API, worker, and existing web client in the monorepo.
 
 ## 1. Prerequisites
 
@@ -37,6 +37,7 @@ curl.exe -i http://localhost:8000/health/ready
 ```
 
 Expected ready response: HTTP 200 with `{"status":"ready"}`. If PostgreSQL/queue coordination is unavailable, readiness returns the common problem body with HTTP 503.
+The web client runs from the same Compose stack and consumes the backend contract for list, detail, contact, import, create, and prompt settings flows.
 
 ## 4. Automated verification
 
@@ -94,13 +95,13 @@ Expected: successful source snapshots are reused; source adapter call counts do 
 
 Expected: parent remains DONE; Website/LinkedIn appear as REUSED and are not refetched; only News receives a new attempt. Useful new News data triggers AI using reused plus new snapshots and promotes only valid output. No useful data returns child `DONE/NO_CHANGE` because the valid baseline remains active; failure returns child FAILED. In both cases old canonical data/assessment remain unchanged. A child without a valid baseline cannot use `NO_CHANGE` to become DONE.
 
-### CSV preview and backend-only additional fields
+### CSV preview and additional fields
 
 1. Preview a CSV containing valid, invalid, duplicate, known extra, `apolloLists;`, and an unknown `futureColumn`.
 2. Confirm the preview.
 3. Fetch created Company Detail.
 
-Expected: only VALID rows create PENDING companies. Known/unknown values round-trip in `additionalFields`; `apolloLists;` returns only as `apolloLists`; a row with no extras returns `{}`. No frontend rendering is required.
+Expected: only VALID rows create PENDING companies. Known/unknown values round-trip in `additionalFields`; `apolloLists;` returns only as `apolloLists`; a row with no extras returns `{}`. The frontend Company Detail page renders the same contract and keeps missing fields visible as empty states.
 
 ### Shared LinkedIn throttling
 

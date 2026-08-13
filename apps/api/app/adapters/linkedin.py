@@ -587,7 +587,11 @@ def _map_company_profile_actor(
             if hiring_matched:
                 signals.append({
                     "type": "HIRING",
-                    "summary": f"LinkedIn update indicates hiring: {', '.join(dict.fromkeys(hiring_matched))}",
+                    "summary": (
+                        "LinkedIn hiring signal:"
+                        f" detected hiring evidence ({', '.join(dict.fromkeys(hiring_matched))})."
+                        " No exact role could be confirmed from the update."
+                    ),
                     "source_url": target_url,
                 })
                 continue
@@ -596,7 +600,11 @@ def _map_company_profile_actor(
             if growth_matched:
                 signals.append({
                     "type": "GROWTH",
-                    "summary": f"LinkedIn update indicates growth/funding: {', '.join(dict.fromkeys(growth_matched))}",
+                    "summary": (
+                        "LinkedIn growth signal:"
+                        f" detected growth or funding evidence ({', '.join(dict.fromkeys(growth_matched))})."
+                        " The update does not identify a specific round."
+                    ),
                     "source_url": target_url,
                 })
         

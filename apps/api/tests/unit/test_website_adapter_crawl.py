@@ -69,7 +69,19 @@ async def test_collect_follows_internal_about_link_and_merges_fields(monkeypatch
     async def fake_get(url, *args, **kwargs):
         return responses[str(url)]
 
-    with patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls:
+    with (
+        patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls,
+        patch.dict(
+            "sys.modules",
+            {
+                "app.services.financial_extractor": MagicMock(
+                    extract_financial_data=AsyncMock(
+                        side_effect=AssertionError("financial extractor should not be called")
+                    )
+                )
+            },
+        ),
+    ):
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
@@ -146,6 +158,64 @@ async def test_collect_uses_about_and_careers_text_for_keywords_and_signals(monk
     assert "automation" in result.candidate_fields.get("technologies", [])
     assert result.candidate_fields.get("signals")
     assert any(signal["type"] == "HIRING" for signal in result.candidate_fields["signals"])
+
+
+@pytest.mark.asyncio
+async def test_collect_discovers_financial_seed_pages_from_financial_subdomain(monkeypatch: pytest.MonkeyPatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **kw: [(None, None, None, None, ("93.184.216.34", 80))]
+    )
+
+    homepage = b"""
+    <html>
+      <body>
+        <p>Investor relations and financial results.</p>
+      </body>
+    </html>
+    """
+    finance_page = b"""
+    <html>
+      <body>
+        <h1>Financials</h1>
+        <p>Raised series A funding to expand operations.</p>
+      </body>
+    </html>
+    """
+    investor_page = b"""
+    <html>
+      <body>
+        <h1>Investor Relations</h1>
+        <p>Annual reports and financial statements.</p>
+      </body>
+    </html>
+    """
+
+    responses = {
+        "https://finance.orbitlabs.example/": _mock_html("https://finance.orbitlabs.example/", homepage),
+        "https://finance.orbitlabs.example/finance": _mock_html("https://finance.orbitlabs.example/finance", finance_page),
+        "https://finance.orbitlabs.example/investor": _mock_html("https://finance.orbitlabs.example/investor", investor_page),
+    }
+
+    async def fake_get(url, *args, **kwargs):
+        return responses[str(url)]
+
+    with patch("app.adapters.website.httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(side_effect=fake_get)
+        mock_client_cls.return_value = mock_client
+
+        adapter = HttpWebsiteAdapter()
+        result = await adapter.collect(_make_request("https://finance.orbitlabs.example/"))
+
+    assert result.outcome == "SUCCEEDED"
+    assert result.candidate_fields.get("signals")
+    assert any(signal["type"] == "GROWTH" for signal in result.candidate_fields["signals"])
+    assert result.evidence.get("pages")
+    assert len(result.evidence["pages"]) <= 5
 
 
 @pytest.mark.asyncio

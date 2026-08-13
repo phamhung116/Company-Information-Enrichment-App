@@ -4,6 +4,8 @@
 
 `Complete` means the approved behavior has explicit design/contract representation, an implementation task, and at least one automated test task/target. It does not claim application code is already implemented. No criterion is Partial, Unresolved, Incomplete, dependency-order incorrect, blocked by a later story, or dependent on frontend rendering.
 
+Code reality note: some task IDs in `tasks.md` have already been implemented in the repository even if they were still marked pending before this cleanup. In particular, prompt foundation (`T016`/`T017`) and the frontend client exist in code, while `T033` and `T040` remain pending as of this pass.
+
 ## Acceptance-Criteria Coverage
 
 | AC | Design / contract | Implementation task(s) | Automated test task / target | Status |

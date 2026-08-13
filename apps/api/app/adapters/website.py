@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+import markdownify
 from bs4 import BeautifulSoup
 
 from app.adapters.protocols import (
@@ -59,6 +60,14 @@ _PAGE_PATH_HINTS = (
     "finance",
     "ir",
 )
+_FINANCIAL_HOST_HINTS = (
+    "finance",
+    "financial",
+    "financials",
+    "investor",
+    "investors",
+    "ir",
+)
 _IGNORED_PATH_HINTS = (
     "privacy",
     "terms",
@@ -74,6 +83,7 @@ _IGNORED_PATH_HINTS = (
 )
 _MAX_SITEMAP_PAGES = 6
 _MAX_INTERNAL_PAGES = 2
+_MAX_FINANCIAL_DISCOVERY_PAGES = 3
 _PAGE_PRIORITY_RULES: tuple[tuple[str, int], ...] = (
     ("home", 100),
     ("about", 140),
@@ -478,7 +488,12 @@ def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, 
     
     hiring_matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_text]
     if hiring_matched:
-        summary = f"Hiring-related content detected on {source_url}: {', '.join(dict.fromkeys(hiring_matched))}"
+        detail = ", ".join(dict.fromkeys(hiring_matched))
+        summary = (
+            f"Website hiring signal on {source_url}:"
+            f" detected hiring-related evidence ({detail})."
+            f" No specific role could be confirmed from the page text."
+        )
         signals.append({
             "type": "HIRING",
             "summary": summary,
@@ -487,7 +502,12 @@ def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, 
         
     growth_matched = [phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_text]
     if growth_matched:
-        summary = f"Growth/Funding content detected on {source_url}: {', '.join(dict.fromkeys(growth_matched))}"
+        detail = ", ".join(dict.fromkeys(growth_matched))
+        summary = (
+            f"Website growth signal on {source_url}:"
+            f" detected growth or funding evidence ({detail})."
+            f" The page does not specify a funding round."
+        )
         signals.append({
             "type": "GROWTH",
             "summary": summary,
@@ -632,6 +652,13 @@ def _discover_internal_links(soup: BeautifulSoup, *, source_url: str) -> list[st
     return links[:4]
 
 
+def _is_financial_host(hostname: str) -> bool:
+    host = hostname.casefold().removeprefix("www.")
+    return any(
+        host == hint or host.startswith(f"{hint}.") or f".{hint}." in host for hint in _FINANCIAL_HOST_HINTS
+    )
+
+
 def anchor_text_matches(anchor: Any) -> bool:
     text = " ".join(anchor.stripped_strings).casefold()
     hints = (*_PAGE_PATH_HINTS, *_ABOUT_PAGE_KEYWORDS, *_CAREERS_PAGE_KEYWORDS)
@@ -707,18 +734,26 @@ async def _merge_additional_pages(
     soup = BeautifulSoup(primary_html, "html.parser")
     candidate_fields = _extract_fields(soup, source_url=str(response.url))
     evidence = _extract_evidence(soup, source_url=str(response.url))
+    parsed_source = urlsplit(str(response.url))
+    source_host = parsed_source.hostname or ""
     
-    aggregated_text_blocks = [soup.get_text(" ", strip=True)]
+    aggregated_text_blocks = [_html_to_markdown(primary_html)]
 
     extra_urls = await _discover_sitemap_links(
         client,
         source_url=str(response.url),
         timeout=timeout,
     )
+    if _is_financial_host(source_host):
+        extra_urls.extend(_discover_financial_seed_urls(str(response.url)))
     extra_urls.extend(_discover_internal_links(soup, source_url=str(response.url)))
     prioritized_urls = _prioritize_candidate_urls(extra_urls, source_url=str(response.url))
 
-    for extra_url in prioritized_urls[: _MAX_SITEMAP_PAGES + _MAX_INTERNAL_PAGES]:
+    max_pages = _MAX_SITEMAP_PAGES + _MAX_INTERNAL_PAGES
+    if _is_financial_host(source_host):
+        max_pages += _MAX_FINANCIAL_DISCOVERY_PAGES
+
+    for extra_url in prioritized_urls[:max_pages]:
         try:
             extra_response = await client.get(extra_url)
             extra_response.raise_for_status()
@@ -731,9 +766,48 @@ async def _merge_additional_pages(
         extra_evidence = _extract_evidence(extra_soup, source_url=str(extra_response.url))
         candidate_fields = _merge_field_candidates(candidate_fields, extra_fields)
         evidence.setdefault("pages", []).append(extra_evidence)
-        aggregated_text_blocks.append(extra_soup.get_text(" ", strip=True))
+        md_text = _html_to_markdown(extra_html)
+        if md_text:
+            aggregated_text_blocks.append(md_text)
 
     return candidate_fields, evidence, primary_html, soup, "\n\n---\n\n".join(aggregated_text_blocks)
+
+
+def _discover_financial_seed_urls(source_url: str) -> list[str]:
+    parsed = urlsplit(source_url)
+    if not parsed.scheme or not parsed.netloc:
+        return []
+
+    base = f"{parsed.scheme}://{parsed.netloc}"
+    candidates = [source_url]
+    path_seeds = (
+        "/finance",
+        "/financial",
+        "/financials",
+        "/investor",
+        "/investors",
+        "/ir",
+        "/investors/financials",
+        "/investor-relations",
+        "/investor-relations/financials",
+        "/sec-filings",
+        "/annual-reports",
+    )
+    for path in path_seeds:
+        candidates.append(urljoin(base, path))
+    return candidates
+
+
+def _html_to_markdown(html_bytes: bytes) -> str:
+    try:
+        html_str = html_bytes.decode(errors="ignore")
+        # Strip noisy HTML elements to save tokens
+        return markdownify.markdownify(
+            html_str,
+            strip=["script", "style", "nav", "footer", "header"]
+        ).strip()
+    except Exception:
+        return ""
 
 
 async def _discover_sitemap_links(
@@ -862,6 +936,10 @@ class HttpWebsiteAdapter:
     async def collect(self, request: SourceRequest) -> SourceResult:
         now = datetime.now(tz=UTC)
         target = request.target
+        
+        # Ensure scheme exists for user inputs like "acme.com"
+        if not target.startswith(("http://", "https://")):
+            target = f"https://{target}"
 
         # SSRF pre-flight on the original URL.
         try:
@@ -990,6 +1068,7 @@ class HttpWebsiteAdapter:
                     observed_at=datetime.now(tz=UTC),
                 )
 
+        evidence["recovery_text"] = aggregated_text
         candidate_fields = normalize_crawl_payload(candidate_fields, source_type=_SOURCE_TYPE)
         if _is_js_heavy(primary_soup, primary_html):
             browser_result = await _browser_fallback(url, timeout=timeout)
@@ -1008,19 +1087,6 @@ class HttpWebsiteAdapter:
                 failure_detail="No extractable company fields found.",
                 observed_at=datetime.now(tz=UTC),
             )
-
-        from app.services.financial_extractor import extract_financial_data
-        financials = await extract_financial_data(aggregated_text)
-        if financials:
-            key_mapping = {
-                "annualRevenueUsd": "annual_revenue_usd",
-                "totalFunding": "total_funding",
-                "latestFundingRound": "latest_funding_round",
-                "latestFundingAmount": "latest_funding_amount",
-                "lastRaisedAt": "last_raised_at",
-            }
-            valid_financials = {key_mapping.get(k, k): v for k, v in financials.items() if v is not None}
-            candidate_fields.update(valid_financials)
 
         return succeeded_result(
             _SOURCE_TYPE,

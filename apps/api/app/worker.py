@@ -66,11 +66,23 @@ def _build_adapter_set(settings) -> AdapterSet:
             extra={"reason": "missing_or_disabled_linkedin_config", "missing": missing},
         )
 
+    if settings.gemini_api_key:
+        from app.adapters.gemini import GeminiRecoveryAdapter
+        recovery = GeminiRecoveryAdapter(settings=settings)
+        logger.info("worker_recovery_adapter_enabled")
+    else:
+        recovery = None
+        logger.info(
+            "worker_recovery_adapter_disabled",
+            extra={"reason": "missing_gemini_api_key"},
+        )
+
     return AdapterSet(
         website=website,
         linkedin=linkedin,
         careers=careers,
         news=news,
+        recovery=recovery,
     )
 
 

@@ -129,6 +129,7 @@ export function CompanyListPage() {
             <tbody>
               {data.items.map((company) => {
                 const fields = company.canonicalFields
+                const employeeCountDisplay = employeeCountValue(fields.employeeCount, company.additionalFields)
                 return (
                   <tr key={company.id} className={selectedIds.has(company.id) ? 'selected' : ''} tabIndex={0} onClick={() => navigate(`/companies/${company.id}`)} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) navigate(`/companies/${company.id}`) }}>
                     <td className="selection-cell" data-label="Chọn" onClick={(event) => event.stopPropagation()}>
@@ -136,7 +137,7 @@ export function CompanyListPage() {
                     </td>
                     <td className="company-identity"><strong>{fields.name}</strong><span>{shortUrl(fields.website)}</span></td>
                     <td className="industry-cell" data-label="Ngành">{fields.industry || '—'}</td>
-                    <td data-label="Nhân sự">{fields.employeeCount?.toLocaleString('vi-VN') || '—'}</td>
+                    <td data-label="Nhân sự">{employeeCountDisplay || '—'}</td>
                     <td data-label="Trạng thái"><StatusBadge status={company.enrichmentStatus} /></td>
                     <td data-label="Fit score" className={`align-right fit-score${isHighFitScore(fields.fitScore) ? ' high-fit' : ''}`}>{fields.fitScore ?? '—'}</td>
                   </tr>
@@ -173,4 +174,10 @@ export function CompanyListPage() {
 
 function shortUrl(value: string | null): string {
   return value?.replace(/^https?:\/\//, '').replace(/\/$/, '') || 'Chưa có website'
+}
+
+function employeeCountValue(employeeCount: number | null, additionalFields: Record<string, unknown>): string | null {
+  if (employeeCount !== null) return employeeCount.toLocaleString('vi-VN')
+  const formatted = additionalFields.employeeCountFormatted
+  return typeof formatted === 'string' && formatted.trim() ? formatted : null
 }

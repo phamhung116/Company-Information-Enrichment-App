@@ -7,14 +7,17 @@
 
 ## Summary
 
-Build a greenfield backend-only MVP as one Python codebase with an HTTP API process and PostgreSQL-backed worker process. PostgreSQL stores business data, immutable enrichment/attempt history, prompt versions, imports, sessions, a durable work queue, and shared LinkedIn throttle coordination. External Website, LinkedIn, Careers, News, and AI behavior sits behind adapters. Docker Compose runs API, worker, and PostgreSQL.
+Build a greenfield monorepo MVP with a Python backend codebase, a React/Vite frontend, an HTTP API process, and a PostgreSQL-backed worker process. PostgreSQL stores business data, immutable enrichment/attempt history, prompt versions, imports, sessions, a durable work queue, and shared LinkedIn throttle coordination. External Website, LinkedIn, Careers, News, and AI behavior sits behind adapters. Docker Compose runs API, worker, PostgreSQL, and the web client.
 
 The clarified specification controls business behavior. This plan makes only technical choices. The fixed capacity is two developers × five working days × eight hours = **80 person-hours**.
 
 ## Source Alignment and Conflicts
 
 - The clarified `spec.md` overrides earlier planning assumptions and resolves Q1–Q6.
-- RFP Section 3 fields are canonical typed fields. Other known/unknown CSV fields round-trip generically; frontend rendering is outside the MVP.
+- LLM Recovery provenance writes use the dedicated `provenance_origin` enum value `LLM_RECOVERY`;
+  the initial schema/migration set must include that value so recovery persistence remains
+  schema-compatible.
+- RFP Section 3 fields are canonical typed fields. Other known/unknown CSV fields round-trip generically; frontend rendering of those additional fields is outside the MVP.
 - RFP AI budget values remain `HIGH | MEDIUM | LOW`; imported storage additionally allows `UNKNOWN` with origin.
 - The prototype source-success wording maps to `COMPLETED`; overall success is `DONE`.
 - Manual creation auto-enriches; CSV confirmation leaves records `PENDING`.
@@ -33,7 +36,8 @@ The clarified specification controls business behavior. This plan makes only tec
 | AI | provider-neutral, prompt-driven adapter with JSON Schema Draft 2020-12 validation | captured prompt controls business judgment; schema controls structure without hidden scoring logic |
 | Auth | opaque DB-backed cookie sessions, Argon2id password hashing | revocable simple session model for one shared workspace |
 | Tests | pytest, pytest-asyncio, httpx ASGI client, deterministic fake adapters | every AC automated without relying on unstable live providers |
-| Packaging | Docker Compose: `api`, `worker`, `db` | complete reproducible backend MVP |
+| Packaging | Docker Compose: `api`, `worker`, `db`, `web` | complete reproducible MVP |
+| Frontend | React 18, Vite, TypeScript | existing UI client for list, detail, contact, create, import, prompt settings, and signal presentation |
 
 ## Constitution Check
 
@@ -65,7 +69,7 @@ Worker process
                                       -> atomic assessment promotion
 ```
 
-No frontend service is included. Default tests use fake adapters; real provider checks are controlled opt-in integration tests.
+The frontend client is part of the repository and exercises the documented backend contract. Default tests use fake adapters; real provider checks are controlled opt-in integration tests.
 
 ## Module Structure
 
@@ -86,6 +90,10 @@ apps/api/
 ├── tests/{unit,contract,integration,acceptance}/
 ├── Dockerfile
 └── pyproject.toml
+apps/web/
+├── src/
+├── package.json
+└── vite.config.ts
 docker-compose.yml
 .env.example
 ```
@@ -111,7 +119,7 @@ Opaque secure cookies reference hashed, revocable DB sessions. Company and promp
 
 ### Manual create and CSV import
 
-Manual create validates/normalizes name, website, and LinkedIn, detects duplicates in website→LinkedIn→name order, inserts a company, captures the active prompt, and queues an INITIAL job in one transaction. Duplicate response is 409 with existing company ID.
+Manual create validates/normalizes name, website, and LinkedIn, detects duplicates in website→LinkedIn→name order, inserts a company, captures the active prompt, and queues an INITIAL job in one transaction. Duplicate response is 409 with existing company ID. The existing frontend mirrors these flows in the shared workspace client.
 
 CSV preview stores raw/canonical/additional values and classifies every parseable row. Confirmation locks/revalidates the preview and creates only VALID rows; created companies stay `PENDING`. Known extras and unknown future headers round-trip through JSONB. `apolloLists;` normalizes to `apolloLists`; `{}` is valid. `shortDescription` remains generic but is the explicit Website-owned/LinkedIn-fallback enrichment exception with provenance.
 
@@ -124,11 +132,16 @@ CSV preview stores raw/canonical/additional values and classifies every parseabl
    full raw HTML are excluded. Website crawling starts from the home page, expands through sitemap
    URLs when present, follows same-domain about/careers/contact/blog/news links, reads structured
    data and page text for supported fields, and can fall back to a browser-rendered pass when HTML
-   is sparse or client-rendered.
+   is sparse or client-rendered. After merge, the runtime runs a financial-only pass over the
+   completed Website corpus text to populate the five canonical financial fields when supported, and
+   may then run a best-effort LLM recovery pass to fill missing canonical fields or correct clearly
+   malformed values using merged company state plus raw and normalized evidence.
 4. At least one `COMPLETED` source enables AI. No completed source makes the job `FAILED`.
 5. AI attempts use `WAITING → RUNNING → COMPLETED | FAILED`; the captured prompt and evidence control
    every assessment/context value, while invalid structure/enums/contract fields retry automatically
    within the configured limit. The application does not calculate or substitute fixed conclusions.
+   LLM Recovery remains best-effort, but its provenance writes require the `LLM_RECOVERY` enum value
+   to exist in the database schema before the worker can persist them safely.
 6. `opportunityTypes: []` is valid and does not retry. AI `UNKNOWN` budget is invalid.
 7. A valid AI attempt atomically creates/promotes the provider result as an immutable assessment and
    canonical projection. Background content is evidence synthesis rather than copied source text;
@@ -223,7 +236,7 @@ LinkedIn access validation (`T005`) is an external Day-1 gate for real-adapter c
 
 ### Safely deferrable, non-mandatory items
 
-Only items not required by an FR/AC may defer: frontend/UI, large-scale performance envelope/10k import optimization, broad live-provider compatibility matrix, generic crawler framework, admin roles, Apollo API, and advanced distributed infrastructure. Mandatory retry, throttle, prompt, contract, Compose, and acceptance tasks are not deferrable.
+Only items not required by an FR/AC may defer: large-scale performance envelope/10k import optimization, broad live-provider compatibility matrix, generic crawler framework, admin roles, Apollo API, and advanced distributed infrastructure. Mandatory retry, throttle, prompt, contract, Compose, signal presentation, and acceptance tasks are not deferrable.
 
 ## Risks and Mitigations
 

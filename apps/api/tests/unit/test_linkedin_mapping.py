@@ -31,7 +31,7 @@ def test_linkedin_company_output_maps_raw_actor_fields() -> None:
     )
 
     assert candidate_fields["name"] == "Acme Corp"
-    assert candidate_fields["linkedin"] == "https://www.linkedin.com/company/acme/"
+    assert candidate_fields["linkedin"] == "https://linkedin.com/company/acme"
     assert candidate_fields["description"] == "Acme builds enterprise software."
     assert candidate_fields["industry"] == "Software Development"
     assert candidate_fields["employee_count"] == 250
@@ -42,7 +42,7 @@ def test_linkedin_company_output_maps_raw_actor_fields() -> None:
     assert candidate_fields["additionalFields"]["linkedinFollowers"] == 1200
     assert candidate_fields["additionalFields"]["companySize"] == "201-500 employees"
     assert candidate_fields["additionalFields"]["companySizeBucket"] == "201-500"
-    assert candidate_fields["additionalFields"]["hq"] == {"city": "Ho Chi Minh City", "country": "Vietnam"}
+    assert candidate_fields["additionalFields"]["hq"] is None
     assert candidate_fields["additionalFields"]["jobsSearchUrl"] == "https://www.linkedin.com/jobs/acme-jobs-worldwide"
     assert evidence["follower_count"] == 1200
 

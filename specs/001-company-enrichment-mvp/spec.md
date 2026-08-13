@@ -4,12 +4,19 @@
 
 **Created**: 2026-08-10
 
-**Status**: Ready for Planning
+**Status**: In Progress
 
 **Input**: Backend MVP for the Company Enrichment and Opportunity App, derived from the RFP,
 project constitution, prototype flows, and reference CSV in that priority order.
 
 ## Clarifications
+
+### Session 2026-08-13 — LLM Recovery
+
+- Q: Nếu tiến trình LLM Recovery (dùng AI để điền các trường bị thiếu) gặp sự cố, hệ thống nên ứng xử như thế nào? → A: Ghi nhận lỗi (log) và tiếp tục chạy sang bước phân tích cơ hội (AI Analysis) vì đây chỉ là bước bổ trợ (best-effort).
+- Q: Về phạm vi chỉnh sửa của LLM Recovery, AI nên có quyền hạn thay đổi dữ liệu ra sao? → A: Được phép ghi đè (override) lên cả các trường đã có dữ liệu (mapped fields) nếu AI phát hiện dữ liệu do crawler lấy về bị sai hoặc chất lượng kém.
+- Q: Chúng ta có nên áp dụng LLM Recovery lên cả dữ liệu thô thu thập được từ nguồn LinkedIn không? → A: Có, nên thu thập cả raw data của LinkedIn để LLM có thêm ngữ cảnh khi sửa dữ liệu.
+- Q: LLM Recovery provenance phải được lưu như thế nào trong DB? → A: Dùng origin riêng `LLM_RECOVERY` trong `provenance_origin`; DB migration phải thêm enum value này trước khi worker ghi provenance.
 
 ### Session 2026-08-10
 
@@ -43,6 +50,9 @@ project constitution, prototype flows, and reference CSV in that priority order.
   first three. Field origin and provenance distinguish imported and AI-generated values.
 - Additional CSV fields are backend-only in the MVP. They round-trip through the Company Detail API;
   frontend rendering is explicitly outside scope.
+- Financial data is handled as a post-crawl pass over the Website corpus. The five canonical
+  financial fields are populated only from validated extraction output, with per-field provenance,
+  and a retry of that pass reuses the same Website snapshot text without refetching.
 - A successfully completed source uses `COMPLETED`; `DONE` is reserved for a successfully completed
   overall enrichment job.
 
@@ -173,30 +183,31 @@ work is active, and inspect the final or partial company record.
     **When** company detail is retrieved, **Then** every approved company-data field is represented,
     missing fields are distinguishable from present values, and source, signal, and contact
     collections remain available.
-13. **AC-036 / FR-013, FR-014, FR-015, FR-016, FR-033** — **Given** multiple sources return different
+13. **AC-045 / FR-012, FR-013, FR-021, FR-033** — **Given** a company website crawl completes successfully and the captured website corpus contains public financial evidence, **When** the post-crawl financial pass runs, **Then** the canonical financial fields are populated only from validated extraction output, provenance is recorded for each populated financial field, and a failed financial pass does not remove or corrupt any successful website, contact, signal, or AI data.
+14. **AC-036 / FR-013, FR-014, FR-015, FR-016, FR-033** — **Given** multiple sources return different
     values for an overlapping field, **When** the company record is resolved, **Then** website data
     is canonical for company contact, description, and technology fields; LinkedIn data is canonical
     for industry, employee count, and contacts; careers and news write only signals; AI
     writes only AI assessment and synthesized-context fields; a non-preferred source supplies a value
     only when the preferred source has none; and provenance from every contributing source remains
     available.
-14. **AC-038 / FR-017, FR-020, FR-031** — **Given** source collection succeeded but AI reached
+15. **AC-038 / FR-017, FR-020, FR-031** — **Given** source collection succeeded but AI reached
     terminal failure after automatic retries, **When** an authenticated user requests AI-only retry,
     **Then** a new AI analysis attempt is created against the same job and successful source
     snapshots and the same immutable prompt snapshot already captured by that job, no data source is
     refetched, the failed attempt remains in history, and only valid new output is promoted.
-15. **AC-039 / FR-017, FR-020** — **Given** a manual AI-only retry and a previously valid assessment,
+16. **AC-039 / FR-017, FR-020** — **Given** a manual AI-only retry and a previously valid assessment,
     **When** the new AI attempt fails, **Then** the failed attempt and safe reason are observable while
     the previously valid assessment remains active and no source or canonical value is changed.
-16. **AC-040 / FR-017, FR-031, FR-033** — **Given** a child failed-source retry job produces useful
+17. **AC-040 / FR-017, FR-031, FR-033** — **Given** a child failed-source retry job produces useful
     new source data, **When** analysis over reused successful snapshots plus the new snapshot returns
     valid structured output, **Then** canonical values change only under the approved precedence
     rules, the new assessment is promoted atomically, and original job data and provenance remain.
-17. **AC-041 / FR-017, FR-031** — **Given** a child failed-source retry job whose selected sources all
+18. **AC-041 / FR-017, FR-031** — **Given** a child failed-source retry job whose selected sources all
     fail, produce no useful new data, or whose required re-analysis fails, **When** the child job
     terminates, **Then** the prior canonical data and assessment remain active and every retry source
     and AI attempt remains queryable for audit.
-18. **AC-042 / FR-014, FR-016** — **Given** multiple workers can issue LinkedIn requests, **When**
+19. **AC-042 / FR-014, FR-016** — **Given** multiple workers can issue LinkedIn requests, **When**
     LinkedIn collection runs, **Then** PostgreSQL-coordinated throttling enforces the configured shared
     maximum concurrency and minimum request interval, honors a valid `Retry-After` after HTTP 429,
     stops at the configured retry limit, and exhausts only the LinkedIn source without changing other
@@ -262,11 +273,11 @@ verify company and contact detail responses.
 1. **AC-023 / FR-021, FR-025** — **Given** known additional CSV fields, **When** a row is imported and
    Company Detail is retrieved, **Then** those fields are preserved without data loss and returned by
    the backend through `additionalFields`, including normalized `apolloLists` for input header
-   `apolloLists;`; frontend rendering is outside the MVP.
+   `apolloLists;`; frontend rendering of additional CSV fields is outside the MVP.
 2. **AC-024 / FR-021, FR-025** — **Given** unknown future CSV columns or a company with no additional
    values, **When** import and Company Detail retrieval complete, **Then** unknown columns round-trip
    through a generic key-value `additionalFields` object and an empty object is valid, without
-   database schema-specific fields or frontend changes.
+   database schema-specific fields.
 3. **AC-025 / FR-023** — **Given** a stored contact, **When** contact detail is retrieved, **Then** the
    response includes the contact's name, title, LinkedIn URL when available, predicted email when
    available and explicitly labeled as predicted, and decision-making role when available.
@@ -277,7 +288,10 @@ verify company and contact detail responses.
    is retrieved, **Then** each source includes its address or identifier, source type, WAITING,
    CRAWLING, COMPLETED, FAILED, or SKIPPED status as applicable, and non-secret failure detail when
    failed.
-
+6. **AC-045 / FR-022** — **Given** a company has one or more recent signals, **When** company detail is
+   retrieved, **Then** each signal is shown as a compact card with the signal type and observation date
+   on the first line, the signal summary on the next line, and the source URL on a separate source
+   line when available; if no signals exist, the empty state remains visible.
 ---
 
 ### User Story 5 - Configure Opportunity Analysis (Priority: P2)
@@ -442,6 +456,7 @@ company seeds into traceable company intelligence and a structured assessment of
   careers and public-news sources and retain their source provenance.
 - **FR-016**: A source failure MUST be recorded independently and MUST NOT discard or overwrite data
   successfully saved from another source.
+- **FR-016.1**: The system MAY optionally run an LLM Recovery step (best-effort) after source merge to fill missing canonical fields and override existing mapped fields if the AI detects that the crawler extracted them incorrectly. If this step fails (timeout, quota, format error), the system MUST log the error and continue to opportunity analysis without failing the overall job. Provenance for fields updated by this step MUST be recorded as `LLM_RECOVERY`.
 - **FR-017**: The system MUST allow authenticated failed-source and AI-only retries while retaining
   prior successful data and attempt history. Retrying sources from any terminal job, including a DONE
   job with optional FAILED sources, MUST create a child job linked to the original; the original job
@@ -485,7 +500,8 @@ company seeds into traceable company intelligence and a structured assessment of
 - **FR-021**: Company detail MUST make every approved company-data field available and MUST
   distinguish unavailable fields from fields with values.
 - **FR-022**: Company detail MUST include source outcomes, recent signals, and contacts associated
-  with the company.
+  with the company, and recent signals MUST be rendered in a compact, readable form that preserves
+  the signal type, observation date when available, summary, and source URL when available.
 - **FR-023**: Contact detail MUST include name, title, LinkedIn when available, predicted email when
   available and explicitly marked as predicted, and decision-making role when available.
 - **FR-024**: The system MUST allow authenticated retrieval, editing, saving, and restoration of the
@@ -498,7 +514,7 @@ company seeds into traceable company intelligence and a structured assessment of
   unknown future headers MUST be imported, stored, and returned without data loss when supplied;
   `additionalFields` MAY be empty. Input header `apolloLists;` MUST normalize to `apolloLists`.
   Apollo/account fields are passive imported data and MUST NOT introduce Apollo synchronization or
-  API integration. Rendering canonical or additional fields in a frontend is outside this MVP.
+  API integration. Rendering additional CSV fields in a frontend is outside this MVP.
 - **FR-026**: All backend capabilities required by these journeys MUST be available through a
   documented API contract suitable for the existing frontend.
 - **FR-027**: Secrets, credentials, session cookies, tokens, and API keys MUST NOT be committed or
@@ -607,7 +623,7 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
 | FR-019 | AC-015, AC-026, AC-043 |
 | FR-020 | AC-016, AC-038, AC-039 |
 | FR-021 | AC-017, AC-023, AC-024, AC-026 |
-| FR-022 | AC-017, AC-037 |
+| FR-022 | AC-017, AC-037, AC-045 |
 | FR-023 | AC-025 |
 | FR-024 | AC-027, AC-028 |
 | FR-025 | AC-023, AC-024, AC-043 |
@@ -707,6 +723,10 @@ authorize or require Apollo API integration.
   local-only prompt persistence, guesses decision role from titles, and accepts arbitrary login data.
   These simulations are not backend business rules. Only RFP-supported contact fields, real
   authentication, and persistent prompt behavior are specified.
+- **CF-008 — LLM Recovery provenance enum**: Recovery provenance is stored as a dedicated
+  `provenance_origin` value, `LLM_RECOVERY`, and the database enum must include it before recovery
+  persistence can succeed. Recovery remains best-effort: the overall job continues when recovery
+  fails, but the provenance write itself must stay schema-compatible.
 
 ### Dependencies
 
@@ -741,7 +761,7 @@ authorize or require Apollo API integration.
    imported duplicates are skipped and reported; duplicates are never merged.
 2. **Q2 — Canonical and additional field boundary**: Explicit RFP Section 3 groups are canonical
    typed fields. Other known and unknown CSV columns round-trip through generic additional fields;
-   frontend rendering and live Apollo synchronization remain out of scope.
+   frontend rendering of those additional fields and live Apollo synchronization remain out of scope.
 3. **Q3 — Available-source partial-success policy**: Manual records auto-start, imported records
    remain pending, website and LinkedIn are attempted when supplied, careers/news are best effort,
    name-only runs fail, and partial source success plus valid opportunity analysis yields DONE.
@@ -816,3 +836,7 @@ Q1–Q6 were approved by the user on 2026-08-10. Q7 and Q8 were approved on 2026
   the relevant job's immutable prompt snapshot and never silently re-analyzes with a newer prompt.
 - Data-retention periods, import size limits, and quantitative response-time targets are not defined
   by the sources and therefore are not introduced as MVP requirements.
+
+
+
+

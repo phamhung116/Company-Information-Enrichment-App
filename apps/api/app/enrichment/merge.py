@@ -22,7 +22,8 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, date
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import update
@@ -30,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import DataOrigin, SourceStatus, SourceType
 from app.models.tables import Company, FieldProvenance, SourceAttempt, Contact, Signal
+from app.services.financial_extractor import FinancialExtractionResult, extract_financial_data
 from app.enrichment.normalize import normalize_crawl_payload
 
 logger = logging.getLogger("company_enrichment.enrichment.merge")
@@ -115,6 +117,14 @@ _CANONICAL_COLUMNS: frozenset[str] = frozenset(
     }
 )
 
+_FINANCIAL_CANONICAL_FIELDS: tuple[str, ...] = (
+    "annual_revenue_usd",
+    "total_funding",
+    "latest_funding_round",
+    "latest_funding_amount",
+    "last_raised_at",
+)
+
 
 # ---------------------------------------------------------------------------
 # Snapshot hash
@@ -155,6 +165,24 @@ def build_normalized_snapshot(
             continue
         snapshot[key] = value
     return normalize_crawl_payload(snapshot, source_type=source_type)
+
+def _cast_canonical_field(field: str, value: Any) -> Any:
+    """Cast JSON scalar values to the appropriate Python type for SQLAlchemy."""
+    if value is None:
+        return None
+    if field == "last_raised_at":
+        if isinstance(value, str):
+            try:
+                return date.fromisoformat(value[:10])
+            except ValueError:
+                return None
+    elif field in ("annual_revenue_usd", "total_funding", "latest_funding_amount"):
+        if not isinstance(value, Decimal):
+            try:
+                return Decimal(str(value))
+            except Exception:
+                return None
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +241,7 @@ async def apply_source_merge(
             if snapshot is None:
                 continue
             value = snapshot.get(field)
+            value = _cast_canonical_field(field, value)
             if value is None:
                 continue
             if value == current_value:
@@ -275,6 +304,40 @@ async def apply_source_merge(
     )
 
 
+async def apply_financial_extraction(
+    session: AsyncSession,
+    *,
+    company_id: uuid.UUID,
+    completed_attempts: list[SourceAttempt],
+) -> bool:
+    """Run a financial-only extraction pass over completed website snapshots."""
+    company = await session.get(Company, company_id)
+    if company is None:
+        return False
+
+    corpus_text = _build_financial_corpus_text(completed_attempts)
+    if not corpus_text:
+        return False
+
+    extracted = await extract_financial_data(corpus_text)
+    updates, provenance_rows = _build_financial_updates(
+        company=company,
+        completed_attempts=completed_attempts,
+        extracted=extracted,
+    )
+    if not updates:
+        return False
+
+    await session.execute(update(Company).where(Company.id == company_id).values(**updates))
+    for prov in provenance_rows:
+        await _upsert_provenance(session, prov)
+    logger.info(
+        "financial_pass_applied",
+        extra={"company_id": str(company_id), "fields_updated": list(updates.keys())},
+    )
+    return True
+
+
 def _merge_additional_fields(
     *,
     company: Company,
@@ -334,6 +397,77 @@ def _merge_additional_fields(
         updates["additional_fields"] = merged_additional
 
 
+def _build_financial_corpus_text(completed_attempts: list[SourceAttempt]) -> str:
+    parts: list[str] = []
+    for attempt in completed_attempts:
+        if attempt.source_type != SourceType.WEBSITE:
+            continue
+        raw_snapshot = attempt.raw_snapshot or {}
+        normalized_snapshot = attempt.normalized_snapshot or {}
+        recovery_text = raw_snapshot.get("recovery_text") if isinstance(raw_snapshot, dict) else None
+        if isinstance(recovery_text, str) and recovery_text.strip():
+            parts.append(recovery_text.strip())
+        for payload in (normalized_snapshot, raw_snapshot):
+            if not isinstance(payload, dict):
+                continue
+            for key in ("description", "shortDescription", "name", "keywords", "technologies"):
+                value = payload.get(key)
+                if isinstance(value, str) and value.strip():
+                    parts.append(value.strip())
+                elif isinstance(value, list):
+                    joined = " ".join(str(item).strip() for item in value if str(item).strip())
+                    if joined:
+                        parts.append(joined)
+            additional = payload.get("additionalFields")
+            if isinstance(additional, dict):
+                for value in additional.values():
+                    if isinstance(value, str) and value.strip():
+                        parts.append(value.strip())
+    return "\n\n".join(dict.fromkeys(parts))
+
+
+def _build_financial_updates(
+    *,
+    company: Company,
+    completed_attempts: list[SourceAttempt],
+    extracted: FinancialExtractionResult,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    attempt = _find_attempt(completed_attempts, SourceType.WEBSITE)
+    if attempt is None:
+        return {}, []
+
+    updates: dict[str, Any] = {}
+    provenance_rows: list[dict[str, Any]] = []
+    observed_at = attempt.finished_at or datetime.now(tz=UTC)
+    extracted_map = {
+        "annual_revenue_usd": extracted.annual_revenue_usd,
+        "total_funding": extracted.total_funding,
+        "latest_funding_round": extracted.latest_funding_round,
+        "latest_funding_amount": extracted.latest_funding_amount,
+        "last_raised_at": extracted.last_raised_at,
+    }
+    for field_name, value in extracted_map.items():
+        if value is None:
+            continue
+        current_value = getattr(company, field_name, None)
+        if current_value is not None and current_value == value:
+            continue
+        if current_value is not None:
+            continue
+        updates[field_name] = value
+        provenance_rows.append(
+            _make_provenance(
+                company_id=company.id,
+                field_name=field_name,
+                origin=DataOrigin.WEBSITE,
+                source_attempt_id=attempt.id,
+                source_url=attempt.request_target,
+                observed_at=observed_at,
+            )
+        )
+    return updates, provenance_rows
+
+
 async def _insert_contacts_and_signals(
     session: AsyncSession,
     *,
@@ -353,6 +487,7 @@ async def _insert_contacts_and_signals(
         snapshot = attempt.normalized_snapshot
         if not snapshot:
             continue
+        source_label = _source_type_label(attempt.source_type)
             
         people = snapshot.get("people") or []
         for p in people:
@@ -379,13 +514,21 @@ async def _insert_contacts_and_signals(
                 except ValueError:
                     event_date_val = None
 
+            signal_type = s.get("signal_type") or s.get("type") or "UNKNOWN"
+            signal_content = _format_signal_content(
+                signal_type=signal_type,
+                content=s.get("content") or s.get("summary") or "",
+                source_label=source_label,
+                source_url=s.get("source_url") or attempt.request_target,
+                evidence=s,
+            )
             session.add(
                 Signal(
                     id=uuid.uuid4(),
                     company_id=company_id,
-                    signal_type=s.get("signal_type") or s.get("type") or "UNKNOWN",
+                    signal_type=signal_type,
                     event_date=event_date_val,
-                    content=s.get("content") or "",
+                    content=signal_content,
                     verification_state=s.get("verification_state"),
                     source_url=s.get("source_url") or attempt.request_target,
                     source_attempt_id=attempt.id,
@@ -408,6 +551,63 @@ def _source_type_to_origin(source_type: SourceType) -> DataOrigin:
         SourceType.NEWS: DataOrigin.NEWS,
     }
     return mapping[source_type]
+
+
+def _source_type_label(source_type: SourceType) -> str:
+    return {
+        SourceType.WEBSITE: "Website",
+        SourceType.LINKEDIN: "LinkedIn",
+        SourceType.CAREERS: "Careers",
+        SourceType.NEWS: "News",
+    }[source_type]
+
+
+def _format_signal_content(
+    *,
+    signal_type: str,
+    content: str,
+    source_label: str,
+    source_url: str | None,
+    evidence: dict[str, Any],
+) -> str:
+    base = content.strip()
+    if signal_type == "HIRING":
+        role_hint = _signal_role_hint(evidence, content=base)
+        if role_hint:
+            return f"{source_label} hiring signal: đang tuyển {role_hint}. Evidence: {base}"
+        return f"{source_label} hiring signal: có dấu hiệu đang tuyển dụng, nhưng chưa xác định được vị trí cụ thể. Evidence: {base}"
+    if signal_type == "GROWTH":
+        growth_hint = _signal_growth_hint(base, evidence=evidence, source_url=source_url)
+        if growth_hint:
+            return f"{source_label} growth signal: {growth_hint}. Evidence: {base}"
+        return f"{source_label} growth signal: có dấu hiệu tăng trưởng hoặc gọi vốn, nhưng chưa xác định được vòng gọi vốn cụ thể. Evidence: {base}"
+    return base or f"{source_label} signal"
+
+
+def _signal_role_hint(evidence: dict[str, Any], *, content: str) -> str | None:
+    for key in ("role", "job_title", "jobTitle", "position", "title", "hiringRole"):
+        value = evidence.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    text = content.casefold()
+    for token in ("engineer", "developer", "designer", "sales", "marketing", "hr", "recruiter", "account executive", "customer success", "product manager", "data analyst", "operations"):
+        if token in text:
+            return token
+    return None
+
+
+def _signal_growth_hint(content: str, *, evidence: dict[str, Any], source_url: str | None) -> str | None:
+    for key in ("round", "funding_round", "fundingRound", "event", "headline", "title"):
+        value = evidence.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    if source_url:
+        return source_url
+    text = content.casefold()
+    for token in ("series a", "series b", "series c", "seed", "raised", "funding", "acquired", "launch", "expansion"):
+        if token in text:
+            return token
+    return None
 
 
 def _make_provenance(
