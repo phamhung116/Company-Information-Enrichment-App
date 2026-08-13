@@ -77,7 +77,11 @@ Fake AI scenarios must demonstrate:
 1. `opportunityTypes: []` passes, creates an assessment, and causes no retry.
 2. A unique subset of `STAFF_AUG`, `AI_PLATFORM`, `PROJECT_BASED`, `SOLUTION_PARTNER` passes.
 3. Duplicate, `NO_FIT`, or any unsupported value fails schema validation and triggers bounded automatic retry.
-4. AI `budgetSignal: UNKNOWN` fails; imported `UNKNOWN` is returned with `budgetSignalOrigin: IMPORTED`.
+4. AI `budgetSignal: UNKNOWN` passes with AI origin and UNKNOWN evidence; imported `UNKNOWN` is
+   returned with `budgetSignalOrigin: IMPORTED`.
+5. A populated AI field cites only `source-attempt:{id}` values supplied to that attempt; invented
+   references fail validation and retry. In Company Detail, activate “Kiểm chứng” to inspect status,
+   confidence, reason, and the corresponding source link.
 
 ### Manual AI-only retry
 
@@ -101,7 +105,19 @@ Expected: parent remains DONE; Website/LinkedIn appear as REUSED and are not ref
 2. Confirm the preview.
 3. Fetch created Company Detail.
 
-Expected: only VALID rows create PENDING companies. Known/unknown values round-trip in `additionalFields`; `apolloLists;` returns only as `apolloLists`; a row with no extras returns `{}`. The frontend Company Detail page renders the same contract and keeps missing fields visible as empty states.
+Expected: only VALID rows create PENDING companies. Known/unknown values round-trip in `additionalFields`; `apolloLists;` returns only as `apolloLists`; a row with no extras returns `{}`. Generic rendering of `additionalFields` in the frontend is outside the MVP.
+
+### Financial extraction and best-effort LLM Recovery
+
+1. Run enrichment against fake completed Website and LinkedIn snapshots that contain a supported
+   financial value plus one missing canonical field.
+2. Inspect the company, field provenance, adapter counters, and subsequent AI-analysis attempt.
+3. Repeat with recovery returning invalid JSON or raising a provider error.
+
+Expected: the financial pass uses saved Website corpus text and writes only validated financial
+fields with Website provenance. Recovery receives sanitized completed-source evidence and any
+accepted change uses `LLM_RECOVERY` provenance. Neither pass refetches sources. A recovery failure
+records a safe diagnostic and opportunity analysis still runs with the successfully collected data.
 
 ### Shared LinkedIn throttling
 

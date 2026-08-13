@@ -1,7 +1,7 @@
 """Unit tests for deterministic fake adapters."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -42,7 +42,7 @@ def _make_request(source_type: SourceType = SourceType.WEBSITE) -> SourceRequest
         company_id=uuid.uuid4(),
         source_type=source_type,
         target="https://www.acme-example.com",
-        deadline=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        deadline=datetime(2099, 1, 1, tzinfo=UTC),
     )
 
 
@@ -53,6 +53,7 @@ def _make_analysis_request() -> AnalysisRequest:
         company_id=uuid.uuid4(),
         prompt_snapshot="Analyze this company.",
         prompt_version=1,
+        source_snapshots=[{"evidence_ref": "source-attempt:fake"}],
     )
 
 
@@ -223,15 +224,16 @@ async def test_fake_ai_returns_valid_dict() -> None:
     assert "fitScore" in result
     assert "opportunityTypes" in result
     assert "budgetSignal" in result
-    assert result["budgetSignal"] != "UNKNOWN"
+    assert result["budgetSignal"] in {"HIGH", "MEDIUM", "LOW", "UNKNOWN"}
+    assert result["fieldEvidence"]
 
 
 @pytest.mark.asyncio
 async def test_fake_ai_malformed_returns_invalid_data() -> None:
     req = _make_analysis_request()
     result = await FakeAiMalformedAdapter().analyze(req)
-    # fitScore is wrong type, budgetSignal is UNKNOWN, opportunityTypes has duplicate
-    assert result["budgetSignal"] == "UNKNOWN"
+    # fitScore is wrong type, budgetSignal is unsupported, opportunityTypes has duplicate
+    assert result["budgetSignal"] == "UNSUPPORTED"
     assert len(result["opportunityTypes"]) != len(set(result["opportunityTypes"]))
 
 

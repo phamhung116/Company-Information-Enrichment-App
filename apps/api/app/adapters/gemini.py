@@ -2,24 +2,55 @@ import json
 import logging
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
-from app.adapters.protocols import AnalysisRequest
+from app.adapters.protocols import AnalysisRequest, RecoveryRequest
 from app.infrastructure.settings import Settings
+from app.llm_skills.loader import load_opportunity_analysis_skill
 
 logger = logging.getLogger("company_enrichment.adapters.gemini")
 
-OpportunityTypeValue = Literal[
+_OPPORTUNITY_TYPES = [
     "STAFF_AUG",
     "AI_PLATFORM",
     "PROJECT_BASED",
     "SOLUTION_PARTNER",
 ]
-BudgetSignalValue = Literal["LOW", "MEDIUM", "HIGH"]
+_BUDGET_SIGNALS = ["LOW", "MEDIUM", "HIGH", "UNKNOWN"]
+_EVIDENCE_STATUSES = ["VERIFIED", "DETECTED", "INFERRED", "UNKNOWN"]
+_FIELD_PATHS = [
+    "fitScore",
+    "opportunityTypes",
+    "budgetSignal",
+    "companyStage",
+    "techStack",
+    "bantTimeline",
+    "budgetEvidence",
+    "fitNote",
+    "callBrief",
+    "background.summary",
+    "background.overview",
+    "background.businessModel",
+    "background.marketGrowth",
+    "background.techTeam",
+    "background.techLandscape",
+    "background.painPoints",
+    "background.roadmap",
+]
+_BACKGROUND_FIELDS = [
+    "summary",
+    "overview",
+    "businessModel",
+    "marketGrowth",
+    "techTeam",
+    "techLandscape",
+    "painPoints",
+    "roadmap",
+]
 
 _OUTPUT_QUALITY_INSTRUCTIONS = (
     "Use the captured system prompt as the sole business instruction for every assessment and "
@@ -28,42 +59,83 @@ _OUTPUT_QUALITY_INSTRUCTIONS = (
     "evidence under that prompt. Synthesize background fields instead of copying long source "
     "passages; keep background.summary concise (maximum 500 characters). Use null for a nullable "
     "optional field, or an empty array for an optional collection, when the prompt and evidence do "
-    "not support a value."
+    "not support a value. budgetSignal must be UNKNOWN when no supported budget signal exists. "
+    "For each populated output field, return fieldEvidence that cites only evidence_ref values "
+    "from the supplied evidence. UNKNOWN field evidence must use an empty evidenceRefs array and "
+    "zero confidence. VERIFIED, DETECTED, and INFERRED field evidence must cite at least one "
+    "supplied evidence_ref. If opportunityTypes is empty because no opportunity is supported, "
+    "use UNKNOWN evidence with zero confidence and no references."
 )
 
 
-class _BackgroundSchema(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    summary: str | None = Field(
-        default=None,
-        max_length=500,
-        description="Concise synthesis of supported evidence, not a copied source passage.",
-    )
-    overview: str | None = Field(default=None, max_length=5000)
-    businessModel: str | None = Field(default=None, max_length=5000)
-    marketGrowth: str | None = Field(default=None, max_length=5000)
-    techTeam: str | None = Field(default=None, max_length=5000)
-    techLandscape: str | None = Field(default=None, max_length=5000)
-    painPoints: str | None = Field(default=None, max_length=5000)
-    roadmap: str | None = Field(default=None, max_length=5000)
+def _nullable_string_schema() -> dict[str, Any]:
+    return {"type": ["string", "null"]}
 
 
-class _OpportunityAnalysisSchema(BaseModel):
-    """Provider-facing JSON Schema; core validation still occurs after the call."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    fitScore: int = Field(ge=0, le=100)
-    opportunityTypes: list[OpportunityTypeValue]
-    budgetSignal: BudgetSignalValue
-    companyStage: str | None = Field(default=None, max_length=200)
-    techStack: list[str] = Field(default_factory=list, max_length=100)
-    bantTimeline: str | None = Field(default=None, max_length=500)
-    budgetEvidence: str | None = Field(default=None, max_length=2000)
-    fitNote: str | None = Field(default=None, max_length=2000)
-    callBrief: str = Field(min_length=1, max_length=5000)
-    background: _BackgroundSchema | None = None
+# Gemini GenerateContent accepts only a subset of JSON Schema. Keep this provider-facing
+# schema deliberately simple; the stricter Pydantic contract in enrichment.analysis remains
+# the final authority before an assessment can be saved or promoted.
+_GEMINI_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": [
+        "fitScore",
+        "opportunityTypes",
+        "budgetSignal",
+        "companyStage",
+        "techStack",
+        "bantTimeline",
+        "budgetEvidence",
+        "fitNote",
+        "callBrief",
+        "background",
+        "fieldEvidence",
+    ],
+    "properties": {
+        "fitScore": {"type": "integer", "minimum": 0, "maximum": 100},
+        "opportunityTypes": {
+            "type": "array",
+            "items": {"type": "string", "enum": _OPPORTUNITY_TYPES},
+        },
+        "budgetSignal": {"type": "string", "enum": _BUDGET_SIGNALS},
+        "companyStage": _nullable_string_schema(),
+        "techStack": {"type": "array", "items": {"type": "string"}},
+        "bantTimeline": _nullable_string_schema(),
+        "budgetEvidence": _nullable_string_schema(),
+        "fitNote": _nullable_string_schema(),
+        "callBrief": {"type": "string"},
+        "background": {
+            "type": ["object", "null"],
+            "required": _BACKGROUND_FIELDS,
+            "properties": {field: _nullable_string_schema() for field in _BACKGROUND_FIELDS},
+        },
+        "fieldEvidence": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "fieldPath",
+                    "evidenceStatus",
+                    "confidence",
+                    "reason",
+                    "evidenceRefs",
+                ],
+                "properties": {
+                    "fieldPath": {"type": "string", "enum": _FIELD_PATHS},
+                    "evidenceStatus": {
+                        "type": "string",
+                        "enum": _EVIDENCE_STATUSES,
+                    },
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "reason": {"type": "string"},
+                    "evidenceRefs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+        },
+    },
+}
 
 
 class GeminiAnalysisAdapter:
@@ -88,6 +160,16 @@ class GeminiAnalysisAdapter:
             "Analyze only facts supported by this evidence.\n"
             f"<source_evidence>{source_json}</source_evidence>"
         )
+        system_instruction = (
+            "<mandatory_grounding_policy>\n"
+            f"{load_opportunity_analysis_skill()}\n"
+            "</mandatory_grounding_policy>\n\n"
+            "The mandatory grounding policy takes precedence if the editable business prompt "
+            "conflicts with evidence, uncertainty, or secret-handling rules.\n\n"
+            "<business_prompt>\n"
+            f"{request.prompt_snapshot}\n"
+            "</business_prompt>"
+        )
 
         logger.info(
             "gemini_analysis_started",
@@ -102,9 +184,9 @@ class GeminiAnalysisAdapter:
             model=self.model_name,
             contents=contents,
             config=types.GenerateContentConfig(
-                system_instruction=request.prompt_snapshot,
+                system_instruction=system_instruction,
                 response_mime_type="application/json",
-                response_json_schema=_OpportunityAnalysisSchema.model_json_schema(),
+                response_json_schema=_GEMINI_RESPONSE_JSON_SCHEMA,
                 temperature=0,
             ),
         )
@@ -132,19 +214,65 @@ class _RecoverySchema(BaseModel):
     postcode: str | None = None
     company_phone: str | None = None
     industry: str | None = None
-    employee_count: str | None = None
+    employee_count: int | str | None = None
     founded_year: int | None = None
     sic_codes: list[str] | None = None
     naics_codes: list[str] | None = None
     keywords: list[str] | None = None
     technologies: list[str] | None = None
     parent_company_name: str | None = None
-    retail_locations: list[str] | None = None
+    retail_locations: int | None = None
     annual_revenue_usd: Decimal | None = None
     total_funding: Decimal | None = None
     latest_funding_round: str | None = None
     latest_funding_amount: Decimal | None = None
     last_raised_at: date | None = None
+
+
+# Keep the provider-facing recovery schema within Gemini's supported JSON Schema subset.
+# Pydantic remains the authoritative validation layer after the response is returned.
+_GEMINI_RECOVERY_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": _nullable_string_schema(),
+        "website": _nullable_string_schema(),
+        "linkedin": _nullable_string_schema(),
+        "facebook": _nullable_string_schema(),
+        "twitter": _nullable_string_schema(),
+        "street": _nullable_string_schema(),
+        "city": _nullable_string_schema(),
+        "state": _nullable_string_schema(),
+        "country": _nullable_string_schema(),
+        "postcode": _nullable_string_schema(),
+        "company_phone": _nullable_string_schema(),
+        "industry": _nullable_string_schema(),
+        "employee_count": {"type": ["integer", "string", "null"]},
+        "founded_year": {"type": ["integer", "null"]},
+        "sic_codes": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "naics_codes": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "keywords": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "technologies": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+        },
+        "parent_company_name": _nullable_string_schema(),
+        "retail_locations": {"type": ["integer", "null"]},
+        "annual_revenue_usd": {"type": ["number", "null"]},
+        "total_funding": {"type": ["number", "null"]},
+        "latest_funding_round": _nullable_string_schema(),
+        "latest_funding_amount": {"type": ["number", "null"]},
+        "last_raised_at": _nullable_string_schema(),
+    },
+}
 
 
 class GeminiRecoveryAdapter:
@@ -156,17 +284,18 @@ class GeminiRecoveryAdapter:
         self.client = genai.Client(api_key=settings.gemini_api_key)
         self.model_name = settings.gemini_model
 
-    async def recover(self, request: 'RecoveryRequest') -> dict[str, Any]:
+    async def recover(self, request: RecoveryRequest) -> dict[str, Any]:
         prompt = (
-            "You are a strict data recovery assistant. You must extract missing data or correct malformed data "
-            "based strictly on the provided <source_evidence>. Do NOT hallucinate, infer, or guess any information. "
-            "If the information is not explicitly found in the evidence, you MUST return null for that field.\n\n"
+            "You are a strict data recovery assistant. Extract missing data or correct malformed "
+            "data based strictly on <source_evidence>. Do not hallucinate, infer, or guess. "
+            "Return null when a field is not explicitly supported by the evidence.\n\n"
             f"Missing fields to extract: {', '.join(request.missing_fields)}\n\n"
-            f"Currently mapped data to review and correct if necessary (fix empty strings or nulls if you find better data):\n"
+            "Currently mapped data to review. Correct a value only when the evidence explicitly "
+            "supports a better value:\n"
             f"{json.dumps(request.mapped_fields, indent=2, ensure_ascii=False)}\n\n"
-            f"Unmapped evidence gathered from all completed source attempts:\n"
-            f"{json.dumps(request.unmapped_evidence, indent=2, ensure_ascii=False, default=str)}\n\n"
-            "Return a JSON object containing the recovered/corrected fields. Any field you cannot find should be null."
+            "Unmapped evidence from completed source attempts:\n"
+            f"{json.dumps(request.unmapped_evidence, ensure_ascii=False, default=str)}\n\n"
+            "Return only recovered or corrected fields as JSON. Use null when unsupported."
         )
 
         contents = f"{prompt}\n\n<source_evidence>\n{request.recovery_text}\n</source_evidence>"
@@ -184,19 +313,19 @@ class GeminiRecoveryAdapter:
             contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                response_json_schema=_RecoverySchema.model_json_schema(),
+                response_json_schema=_GEMINI_RECOVERY_JSON_SCHEMA,
                 temperature=0,
             ),
         )
 
         if not response.text:
             raise ValueError("Gemini returned an empty response.")
-        
+
         try:
             parsed_obj = _RecoverySchema.model_validate_json(response.text)
-        except Exception as e:
-            logger.exception("gemini_recovery_parse_error", extra={"response": response.text})
-            raise ValueError(f"Gemini response did not match schema: {e}") from e
+        except Exception as exc:
+            logger.exception("gemini_recovery_parse_error")
+            raise ValueError(f"Gemini response did not match schema: {exc}") from exc
 
         parsed = parsed_obj.model_dump(exclude_none=True)
         # Strip empty strings and empty lists before returning

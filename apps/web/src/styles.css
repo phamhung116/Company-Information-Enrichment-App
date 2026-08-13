@@ -184,6 +184,12 @@ select { min-width: 170px; }
 .field-label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
 .field-value { margin-top: 4px; color: var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .field-value.missing, .empty-inline { color: var(--muted); font-style: italic; }
+.evidence-details { margin-top: 3px; font-size: 12px; }
+.evidence-details summary { width: max-content; min-height: 32px; display: inline-flex; align-items: center; color: var(--blue); cursor: pointer; list-style-position: inside; }
+.evidence-panel { margin-top: 4px; padding: 12px; border: 1px solid var(--divider); border-radius: 8px; background: var(--pearl); color: #333; }
+.evidence-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; color: var(--muted); }
+.evidence-status { font-weight: 600; }.evidence-status.verified { color: #1d7a46; }.evidence-status.detected, .evidence-status.inferred { color: var(--blue); }
+.evidence-panel p { margin: 8px 0 0; line-height: 1.5; }.evidence-panel ul { margin: 8px 0 0; padding-left: 18px; }.evidence-panel li + li { margin-top: 4px; }
 .missing-value { color: var(--muted); font-style: italic; }
 .empty-inline { margin: 0; font-size: 13px; }
 .source-list { display: flex; flex-direction: column; }

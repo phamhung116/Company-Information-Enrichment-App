@@ -1,4 +1,8 @@
-from app.adapters.linkedin import _map_company_profile_actor, _merge_actor_payloads
+from app.adapters.linkedin import (
+    _map_company_profile_actor,
+    _map_posts_actor,
+    _merge_actor_payloads,
+)
 from app.enrichment.normalize import normalize_crawl_payload
 from app.models.enums import SourceType
 
@@ -43,14 +47,21 @@ def test_linkedin_company_output_maps_raw_actor_fields() -> None:
     assert candidate_fields["additionalFields"]["companySize"] == "201-500 employees"
     assert candidate_fields["additionalFields"]["companySizeBucket"] == "201-500"
     assert candidate_fields["additionalFields"]["hq"] is None
-    assert candidate_fields["additionalFields"]["jobsSearchUrl"] == "https://www.linkedin.com/jobs/acme-jobs-worldwide"
+    assert (
+        candidate_fields["additionalFields"]["jobsSearchUrl"]
+        == "https://www.linkedin.com/jobs/acme-jobs-worldwide"
+    )
     assert evidence["follower_count"] == 1200
 
 
 def test_linkedin_merge_actor_payloads_keeps_people_and_signals() -> None:
     merged = _merge_actor_payloads(
         [
-            {"people": [{"name": "A"}], "signals": [{"type": "LINKEDIN_POST"}], "additionalFields": {"x": 1}},
+            {
+                "people": [{"name": "A"}],
+                "signals": [{"type": "LINKEDIN_POST"}],
+                "additionalFields": {"x": 1},
+            },
             {"people": [{"name": "B"}], "additionalFields": {"y": 2}},
         ]
     )
@@ -58,6 +69,29 @@ def test_linkedin_merge_actor_payloads_keeps_people_and_signals() -> None:
     assert merged["people"] == [{"name": "A"}, {"name": "B"}]
     assert merged["signals"] == [{"type": "LINKEDIN_POST"}]
     assert merged["additionalFields"] == {"x": 1, "y": 2}
+
+
+def test_linkedin_posts_actor_maps_posts_to_signals() -> None:
+    candidate_fields, evidence = _map_posts_actor(
+        [
+            {
+                "text": "We are expanding our engineering team.",
+                "postedAt": "2026-08-13T09:00:00Z",
+            }
+        ],
+        target_url="https://www.linkedin.com/company/acme/",
+    )
+
+    assert candidate_fields["signals"] == [
+        {
+            "type": "LINKEDIN_POST",
+            "content": "We are expanding our engineering team.",
+            "event_date": "2026-08-13T09:00:00Z",
+            "source_url": "https://www.linkedin.com/company/acme/",
+        }
+    ]
+    assert candidate_fields["additionalFields"]["recentPosts"][0]["content"]
+    assert evidence["post_count"] == 1
 
 
 def test_normalize_crawl_payload_flattens_additional_fields() -> None:

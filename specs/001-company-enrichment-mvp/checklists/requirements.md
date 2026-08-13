@@ -44,7 +44,10 @@
   background summaries are concise and evidence-based.
 - Validation iteration 6 completed after the approved 2026-08-12 company deletion workflow added
   atomic single/bulk deletion, explicit confirmation/cancellation, and active-enrichment protection.
-- Validation iteration 7 completed after the LinkedIn actor-shape clarification: company-profile
+- Validation iteration 7 completed after the approved 2026-08-12 grounding clarification: mandatory
+  evidence policy, source reliability, field-level verification references, valid AI UNKNOWN budget,
+  and click/keyboard evidence disclosure were added without defining criteria or scoring weights.
+- Validation iteration 8 completed after the LinkedIn actor-shape clarification: company-profile
   output keys like `employeeCountFormatted`, `companySizeBucket`, `followersCompact`,
   `addressLocality`, `addressCountry`, `websiteUrl`, and `founded` are now specified for canonical
   or flat `additionalFields` mapping.

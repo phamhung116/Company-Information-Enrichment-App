@@ -32,9 +32,10 @@ This document records technical decisions only. Approved behavior remains in `sp
 
 ## R5: Imported versus AI Budget Origin
 
-**Decision**: company storage allows `HIGH | MEDIUM | LOW | UNKNOWN` with `IMPORTED | AI` origin; AI schema permits only `HIGH | MEDIUM | LOW`.  
+**Decision**: company storage and AI schema allow `HIGH | MEDIUM | LOW | UNKNOWN` with `IMPORTED | AI`
+origin. AI UNKNOWN means insufficient evidence and is not a validation failure.
 **Why**: preserves reference CSV faithfully while enforcing the RFP's generated-output vocabulary.  
-**Rejected**: coercing UNKNOWN to null/LOW; allowing AI UNKNOWN.
+**Rejected**: coercing UNKNOWN to null/LOW or treating evidence absence as a negative budget signal.
 
 ## R6: Opaque Database Sessions
 
@@ -87,7 +88,8 @@ requests JSON, and validates the versioned Draft 2020-12 schema. The prompt and 
 sources of assessment semantics; schema validation cannot introduce hidden scoring rules or fixed
 conclusions. `opportunityTypes` is required, unique, may be empty, and if non-empty uses exactly four
 enums. Empty means no suitable opportunity and never causes retry. Synthesized background content
-must distill evidence, with `background.summary` limited to 500 characters.
+must distill evidence, with `background.summary` limited to 500 characters. Populated AI fields cite
+only supplied source-attempt evidence references; UNKNOWN evidence has zero confidence and no refs.
 **Why**: approved prompt-controlled business judgment with deterministic, safe persistence.
 **Mapping**: `data-model.md` explicitly maps every output field, all `bg*`, provenance, analysis attempt, and assessment version.  
 **Rejected**: `minItems: 1`, `NO_FIT`, free-form opportunity strings, inferred field mapping,
@@ -122,7 +124,7 @@ application-defined scoring weights, fixed conclusions, and copied long source p
 |---|---|
 | RFP import flow vs prototype pending flow | clarified spec: imported companies remain PENDING |
 | RFP Section 3 groups vs broader CSV | canonical typed groups plus generic lossless extras |
-| RFP AI budget vs CSV UNKNOWN | imported UNKNOWN allowed; AI UNKNOWN invalid |
+| RFP AI budget vs CSV UNKNOWN | imported and AI UNKNOWN allowed with distinct origin/provenance |
 | prototype source done wording | source maps to COMPLETED; overall job DONE |
 | old planning retry mutation | immutable child source-retry job/new AI attempts |
 | previous frontend-generic-panel note | removed; backend-only round trip |

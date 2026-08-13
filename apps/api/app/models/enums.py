@@ -19,6 +19,7 @@ class AiBudgetSignal(StrEnum):
     HIGH = "HIGH"
     MEDIUM = "MEDIUM"
     LOW = "LOW"
+    UNKNOWN = "UNKNOWN"
 
 
 class DataOrigin(StrEnum):

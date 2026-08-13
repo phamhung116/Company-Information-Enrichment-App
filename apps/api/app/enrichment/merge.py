@@ -22,17 +22,17 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import UTC, datetime, date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import DataOrigin, SourceStatus, SourceType
-from app.models.tables import Company, FieldProvenance, SourceAttempt, Contact, Signal
-from app.services.financial_extractor import FinancialExtractionResult, extract_financial_data
 from app.enrichment.normalize import normalize_crawl_payload
+from app.models.enums import DataOrigin, SourceStatus, SourceType
+from app.models.tables import Company, Contact, FieldProvenance, Signal, SourceAttempt
+from app.services.financial_extractor import FinancialExtractionResult, extract_financial_data
 
 logger = logging.getLogger("company_enrichment.enrichment.merge")
 
@@ -165,6 +165,7 @@ def build_normalized_snapshot(
             continue
         snapshot[key] = value
     return normalize_crawl_payload(snapshot, source_type=source_type)
+
 
 def _cast_canonical_field(field: str, value: Any) -> Any:
     """Cast JSON scalar values to the appropriate Python type for SQLAlchemy."""
@@ -356,7 +357,7 @@ def _merge_additional_fields(
         snapshot = source_snapshots.get(source_type)
         if not snapshot:
             continue
-            
+
         adds = snapshot.get("additionalFields")
         if adds and isinstance(adds, dict):
             for k, v in adds.items():
@@ -375,7 +376,7 @@ def _merge_additional_fields(
                             observed_at=attempt.finished_at,
                         )
                     )
-        
+
         # Apply the shortDescription exception logic explicitly
         desc_val = snapshot.get("description") or snapshot.get("shortDescription")
         if desc_val and not merged_additional.get("shortDescription"):
@@ -404,7 +405,9 @@ def _build_financial_corpus_text(completed_attempts: list[SourceAttempt]) -> str
             continue
         raw_snapshot = attempt.raw_snapshot or {}
         normalized_snapshot = attempt.normalized_snapshot or {}
-        recovery_text = raw_snapshot.get("recovery_text") if isinstance(raw_snapshot, dict) else None
+        recovery_text = (
+            raw_snapshot.get("recovery_text") if isinstance(raw_snapshot, dict) else None
+        )
         if isinstance(recovery_text, str) and recovery_text.strip():
             parts.append(recovery_text.strip())
         for payload in (normalized_snapshot, raw_snapshot):
@@ -475,20 +478,28 @@ async def _insert_contacts_and_signals(
     completed_attempts: list[SourceAttempt],
 ) -> None:
     from sqlalchemy import delete
-    
+
     completed_ids = [a.id for a in completed_attempts]
     if not completed_ids:
         return
-        
-    await session.execute(delete(Contact).where(Contact.company_id == company_id, Contact.source_attempt_id.in_(completed_ids)))
-    await session.execute(delete(Signal).where(Signal.company_id == company_id, Signal.source_attempt_id.in_(completed_ids)))
-    
+
+    await session.execute(
+        delete(Contact).where(
+            Contact.company_id == company_id, Contact.source_attempt_id.in_(completed_ids)
+        )
+    )
+    await session.execute(
+        delete(Signal).where(
+            Signal.company_id == company_id, Signal.source_attempt_id.in_(completed_ids)
+        )
+    )
+
     for attempt in completed_attempts:
         snapshot = attempt.normalized_snapshot
         if not snapshot:
             continue
         source_label = _source_type_label(attempt.source_type)
-            
+
         people = snapshot.get("people") or []
         for p in people:
             session.add(
@@ -504,7 +515,7 @@ async def _insert_contacts_and_signals(
                     source_attempt_id=attempt.id,
                 )
             )
-            
+
         signals = snapshot.get("signals") or []
         for s in signals:
             event_date_val = s.get("event_date")
@@ -575,12 +586,18 @@ def _format_signal_content(
         role_hint = _signal_role_hint(evidence, content=base)
         if role_hint:
             return f"{source_label} hiring signal: đang tuyển {role_hint}. Evidence: {base}"
-        return f"{source_label} hiring signal: có dấu hiệu đang tuyển dụng, nhưng chưa xác định được vị trí cụ thể. Evidence: {base}"
+        return (
+            f"{source_label} hiring signal: có dấu hiệu đang tuyển dụng, "
+            f"nhưng chưa xác định được vị trí cụ thể. Evidence: {base}"
+        )
     if signal_type == "GROWTH":
         growth_hint = _signal_growth_hint(base, evidence=evidence, source_url=source_url)
         if growth_hint:
             return f"{source_label} growth signal: {growth_hint}. Evidence: {base}"
-        return f"{source_label} growth signal: có dấu hiệu tăng trưởng hoặc gọi vốn, nhưng chưa xác định được vòng gọi vốn cụ thể. Evidence: {base}"
+        return (
+            f"{source_label} growth signal: có dấu hiệu tăng trưởng hoặc gọi vốn, "
+            f"nhưng chưa xác định được vòng gọi vốn cụ thể. Evidence: {base}"
+        )
     return base or f"{source_label} signal"
 
 
@@ -590,13 +607,28 @@ def _signal_role_hint(evidence: dict[str, Any], *, content: str) -> str | None:
         if isinstance(value, str) and value.strip():
             return value.strip()
     text = content.casefold()
-    for token in ("engineer", "developer", "designer", "sales", "marketing", "hr", "recruiter", "account executive", "customer success", "product manager", "data analyst", "operations"):
+    for token in (
+        "engineer",
+        "developer",
+        "designer",
+        "sales",
+        "marketing",
+        "hr",
+        "recruiter",
+        "account executive",
+        "customer success",
+        "product manager",
+        "data analyst",
+        "operations",
+    ):
         if token in text:
             return token
     return None
 
 
-def _signal_growth_hint(content: str, *, evidence: dict[str, Any], source_url: str | None) -> str | None:
+def _signal_growth_hint(
+    content: str, *, evidence: dict[str, Any], source_url: str | None
+) -> str | None:
     for key in ("round", "funding_round", "fundingRound", "event", "headline", "title"):
         value = evidence.get(key)
         if isinstance(value, str) and value.strip():
@@ -604,7 +636,17 @@ def _signal_growth_hint(content: str, *, evidence: dict[str, Any], source_url: s
     if source_url:
         return source_url
     text = content.casefold()
-    for token in ("series a", "series b", "series c", "seed", "raised", "funding", "acquired", "launch", "expansion"):
+    for token in (
+        "series a",
+        "series b",
+        "series c",
+        "seed",
+        "raised",
+        "funding",
+        "acquired",
+        "launch",
+        "expansion",
+    ):
         if token in text:
             return token
     return None

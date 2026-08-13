@@ -15,7 +15,6 @@ from typing import Any
 from app.enrichment.merge import _CANONICAL_COLUMNS
 from app.models.tables import Company
 
-
 _FINANCIAL_FIELDS = (
     "annual_revenue_usd",
     "total_funding",
@@ -61,7 +60,10 @@ def validate_company_for_recovery(company: Company) -> CrawlValidationResult:
                 ValidationIssue(
                     field_name=field_name,
                     issue_type="TYPE_MISMATCH",
-                    detail=f"Expected { _expected_type_label(field_name) }, got {type(value).__name__}.",
+                    detail=(
+                        f"Expected {_expected_type_label(field_name)}, "
+                        f"got {type(value).__name__}."
+                    ),
                 )
             )
 
@@ -101,9 +103,20 @@ def _is_expected_type(field_name: str, value: Any) -> bool:
         return isinstance(value, Decimal)
     if field_name in {"employee_count", "founded_year", "retail_locations", "fit_score"}:
         return isinstance(value, int) and not isinstance(value, bool)
-    if field_name in {"keywords", "technologies", "sic_codes", "naics_codes", "potential_fit", "tech_stack"}:
+    if field_name in {
+        "keywords",
+        "technologies",
+        "sic_codes",
+        "naics_codes",
+        "potential_fit",
+        "tech_stack",
+    }:
         return isinstance(value, list)
-    return isinstance(value, str) or field_name in {"annual_revenue_usd", "total_funding", "latest_funding_amount"}
+    return isinstance(value, str) or field_name in {
+        "annual_revenue_usd",
+        "total_funding",
+        "latest_funding_amount",
+    }
 
 
 def _expected_type_label(field_name: str) -> str:
@@ -115,7 +128,14 @@ def _expected_type_label(field_name: str) -> str:
         return "decimal"
     if field_name in {"employee_count", "founded_year", "retail_locations", "fit_score"}:
         return "integer"
-    if field_name in {"keywords", "technologies", "sic_codes", "naics_codes", "potential_fit", "tech_stack"}:
+    if field_name in {
+        "keywords",
+        "technologies",
+        "sic_codes",
+        "naics_codes",
+        "potential_fit",
+        "tech_stack",
+    }:
         return "list"
     return "string"
 

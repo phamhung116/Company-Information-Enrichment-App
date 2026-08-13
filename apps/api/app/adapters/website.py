@@ -485,7 +485,7 @@ def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, 
     text = soup.get_text(" ", strip=True)
     lower_text = text.casefold()
     signals = []
-    
+
     hiring_matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_text]
     if hiring_matched:
         detail = ", ".join(dict.fromkeys(hiring_matched))
@@ -494,12 +494,14 @@ def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, 
             f" detected hiring-related evidence ({detail})."
             f" No specific role could be confirmed from the page text."
         )
-        signals.append({
-            "type": "HIRING",
-            "summary": summary,
-            "source_url": source_url,
-        })
-        
+        signals.append(
+            {
+                "type": "HIRING",
+                "summary": summary,
+                "source_url": source_url,
+            }
+        )
+
     growth_matched = [phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_text]
     if growth_matched:
         detail = ", ".join(dict.fromkeys(growth_matched))
@@ -508,12 +510,14 @@ def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, 
             f" detected growth or funding evidence ({detail})."
             f" The page does not specify a funding round."
         )
-        signals.append({
-            "type": "GROWTH",
-            "summary": summary,
-            "source_url": source_url,
-        })
-        
+        signals.append(
+            {
+                "type": "GROWTH",
+                "summary": summary,
+                "source_url": source_url,
+            }
+        )
+
     return signals
 
 
@@ -655,7 +659,8 @@ def _discover_internal_links(soup: BeautifulSoup, *, source_url: str) -> list[st
 def _is_financial_host(hostname: str) -> bool:
     host = hostname.casefold().removeprefix("www.")
     return any(
-        host == hint or host.startswith(f"{hint}.") or f".{hint}." in host for hint in _FINANCIAL_HOST_HINTS
+        host == hint or host.startswith(f"{hint}.") or f".{hint}." in host
+        for hint in _FINANCIAL_HOST_HINTS
     )
 
 
@@ -675,7 +680,7 @@ def _score_candidate_url(url: str, *, base_host: str) -> int:
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"}:
         return 0
-    
+
     hostname = (parsed.hostname or "").casefold()
     if not _is_same_domain_or_subdomain(hostname, base_host):
         return 0
@@ -687,11 +692,14 @@ def _score_candidate_url(url: str, *, base_host: str) -> int:
         return 0
 
     score = 10
-    
+
     t_host = hostname.removeprefix("www.")
-    if any(t_host.startswith(token + ".") for token in ("ir", "investor", "investors", "finance", "financial")):
+    if any(
+        t_host.startswith(token + ".")
+        for token in ("ir", "investor", "investors", "finance", "financial")
+    ):
         score = max(score, 160)
-        
+
     for hint, weight in _PAGE_PRIORITY_RULES:
         if hint in path:
             score = max(score, weight)
@@ -736,7 +744,7 @@ async def _merge_additional_pages(
     evidence = _extract_evidence(soup, source_url=str(response.url))
     parsed_source = urlsplit(str(response.url))
     source_host = parsed_source.hostname or ""
-    
+
     aggregated_text_blocks = [_html_to_markdown(primary_html)]
 
     extra_urls = await _discover_sitemap_links(
@@ -770,7 +778,13 @@ async def _merge_additional_pages(
         if md_text:
             aggregated_text_blocks.append(md_text)
 
-    return candidate_fields, evidence, primary_html, soup, "\n\n---\n\n".join(aggregated_text_blocks)
+    return (
+        candidate_fields,
+        evidence,
+        primary_html,
+        soup,
+        "\n\n---\n\n".join(aggregated_text_blocks),
+    )
 
 
 def _discover_financial_seed_urls(source_url: str) -> list[str]:
@@ -803,8 +817,7 @@ def _html_to_markdown(html_bytes: bytes) -> str:
         html_str = html_bytes.decode(errors="ignore")
         # Strip noisy HTML elements to save tokens
         return markdownify.markdownify(
-            html_str,
-            strip=["script", "style", "nav", "footer", "header"]
+            html_str, strip=["script", "style", "nav", "footer", "header"]
         ).strip()
     except Exception:
         return ""
@@ -936,7 +949,7 @@ class HttpWebsiteAdapter:
     async def collect(self, request: SourceRequest) -> SourceResult:
         now = datetime.now(tz=UTC)
         target = request.target
-        
+
         # Ensure scheme exists for user inputs like "acme.com"
         if not target.startswith(("http://", "https://")):
             target = f"https://{target}"

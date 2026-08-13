@@ -44,7 +44,45 @@ describe('CompanyDetailPage', () => {
     await waitFor(() => expect(startEnrichment).toHaveBeenCalledWith('company-1'))
     expect(await screen.findByText('Đang enrich…')).toBeInTheDocument()
   })
+
+  it('shows traceable AI evidence on click without changing the prototype section order', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue(enrichedCompanyFixture())
+
+    render(<CompanyDetailPage companyId="company-1" />)
+
+    const evidenceControl = await screen.findByLabelText('Kiểm chứng Fit score')
+    fireEvent.click(evidenceControl)
+
+    expect(screen.getByText('Suy luận')).toBeInTheDocument()
+    expect(screen.getByText('Độ tin cậy: 80%')).toBeInTheDocument()
+    expect(screen.getByText('Quy mô và nhu cầu kỹ thuật phù hợp với prompt.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Website' })).toHaveAttribute('href', 'https://acme.example')
+  })
 })
+
+function enrichedCompanyFixture(): CompanyDetail {
+  const company = companyFixture()
+  return {
+    ...company,
+    enrichmentStatus: 'DONE',
+    sources: [{
+      id: 'source-1', source: 'WEBSITE', addressOrIdentifier: 'https://acme.example',
+      status: 'COMPLETED', attemptNumber: 1, usage: 'COLLECTED', owningJobId: 'job-1',
+      failureCode: null, failureReason: null, observedAt: '2026-08-12T00:00:00Z',
+    }],
+    opportunityAssessment: {
+      id: 'assessment-1', assessmentVersion: 1, analysisAttemptId: 'analysis-1', fitScore: 80,
+      opportunityTypes: ['PROJECT_BASED'], budgetSignal: 'UNKNOWN', companyStage: null,
+      techStack: [], bantTimeline: null, budgetEvidence: null, fitNote: null,
+      callBrief: 'Trao đổi để xác nhận nhu cầu.', background: {},
+      fieldEvidence: [{
+        fieldPath: 'fitScore', evidenceStatus: 'INFERRED', confidence: 0.8,
+        reason: 'Quy mô và nhu cầu kỹ thuật phù hợp với prompt.',
+        evidenceRefs: ['source-attempt:source-1'],
+      }],
+    },
+  }
+}
 
 function companyFixture(): CompanyDetail {
   return {
@@ -98,7 +136,7 @@ describe('CompanyDetailPage employee count fallback', () => {
 
     render(<CompanyDetailPage companyId="company-1" />)
 
-    await screen.findByRole('heading', { name: 'LiÃªn há»‡ & máº¡ng xÃ£ há»™i' })
+    await screen.findByRole('heading', { name: 'Liên hệ & mạng xã hội' })
     expect(screen.getByText('200-500')).toBeInTheDocument()
   })
 })

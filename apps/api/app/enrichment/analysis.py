@@ -18,12 +18,20 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.fakes import FakeAiAnalysisAdapter
 from app.adapters.protocols import AnalysisRequest
+from app.enrichment.evidence import build_source_snapshots
 from app.enrichment.queue import (
     ClaimedJob,
     finish_job_done,
@@ -62,6 +70,10 @@ class ManualAiRetryError(RuntimeError):
     """Raised when a job is not eligible for a manual AI-only retry."""
 
 
+class AiOutputContractError(ValueError):
+    """Raised when structured output cites evidence outside the request."""
+
+
 @dataclass(frozen=True)
 class ClaimedManualAiAttempt:
     attempt_id: uuid.UUID
@@ -91,6 +103,62 @@ class BackgroundInfo(BaseModel):
     roadmap: str | None = Field(None, max_length=5000)
 
 
+_SUPPORTED_EVIDENCE_FIELD_PATHS = {
+    "fitScore",
+    "opportunityTypes",
+    "budgetSignal",
+    "companyStage",
+    "techStack",
+    "bantTimeline",
+    "budgetEvidence",
+    "fitNote",
+    "callBrief",
+    "background.summary",
+    "background.overview",
+    "background.businessModel",
+    "background.marketGrowth",
+    "background.techTeam",
+    "background.techLandscape",
+    "background.painPoints",
+    "background.roadmap",
+}
+
+
+class FieldEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fieldPath: str
+    evidenceStatus: str
+    confidence: float = Field(..., ge=0, le=1)
+    reason: str = Field(..., min_length=1, max_length=1000)
+    evidenceRefs: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("fieldPath")
+    @classmethod
+    def supported_field_path(cls, value: str) -> str:
+        if value not in _SUPPORTED_EVIDENCE_FIELD_PATHS:
+            raise ValueError("fieldPath is not a supported AI output field")
+        return value
+
+    @field_validator("evidenceStatus")
+    @classmethod
+    def supported_evidence_status(cls, value: str) -> str:
+        if value not in {"VERIFIED", "DETECTED", "INFERRED", "UNKNOWN"}:
+            raise ValueError("evidenceStatus is unsupported")
+        return value
+
+    @model_validator(mode="after")
+    def validate_uncertainty(self):
+        if len(self.evidenceRefs) != len(set(self.evidenceRefs)):
+            raise ValueError("evidenceRefs items must be unique")
+        if self.evidenceStatus == "UNKNOWN":
+            if self.evidenceRefs or self.confidence != 0:
+                raise ValueError("UNKNOWN evidence must have no references and zero confidence")
+        elif not self.evidenceRefs:
+            raise ValueError("supported or inferred evidence must cite at least one reference")
+        return self
+
+
 class OpportunityAnalysisOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -104,6 +172,7 @@ class OpportunityAnalysisOutput(BaseModel):
     fitNote: str | None = Field(None, max_length=2000)
     callBrief: str = Field(..., min_length=1, max_length=5000)
     background: BackgroundInfo | None = None
+    fieldEvidence: list[FieldEvidence] = Field(..., max_length=30)
 
     @field_validator("opportunityTypes")
     @classmethod
@@ -121,6 +190,37 @@ class OpportunityAnalysisOutput(BaseModel):
             if len(item) < 1 or len(item) > 120:
                 raise ValueError("techStack items must be between 1 and 120 characters")
         return val
+
+    @model_validator(mode="after")
+    def validate_field_evidence_coverage(self):
+        by_path = {item.fieldPath: item for item in self.fieldEvidence}
+        if len(by_path) != len(self.fieldEvidence):
+            raise ValueError("fieldEvidence must contain at most one item per fieldPath")
+
+        required_paths = {"fitScore", "opportunityTypes", "budgetSignal", "callBrief"}
+        optional_values = {
+            "companyStage": self.companyStage,
+            "techStack": self.techStack,
+            "bantTimeline": self.bantTimeline,
+            "budgetEvidence": self.budgetEvidence,
+            "fitNote": self.fitNote,
+        }
+        required_paths.update(path for path, value in optional_values.items() if value)
+        if self.background:
+            for name, value in self.background.model_dump().items():
+                if value:
+                    required_paths.add(f"background.{name}")
+        missing = sorted(required_paths - by_path.keys())
+        if missing:
+            raise ValueError(f"fieldEvidence is missing populated fields: {', '.join(missing)}")
+
+        budget_evidence = by_path["budgetSignal"]
+        if self.budgetSignal == AiBudgetSignal.UNKNOWN:
+            if budget_evidence.evidenceStatus != "UNKNOWN":
+                raise ValueError("UNKNOWN budgetSignal requires UNKNOWN field evidence")
+        elif budget_evidence.evidenceStatus == "UNKNOWN":
+            raise ValueError("known budgetSignal cannot use UNKNOWN field evidence")
+        return self
 
 # ---------------------------------------------------------------------------
 # AI Analysis Orchestrator
@@ -229,6 +329,7 @@ async def run_ai_analysis(
 
             # Step 4: Validate structured AI response.
             validated_output = OpportunityAnalysisOutput.model_validate(raw_output)
+            _validate_evidence_references(validated_output, source_snapshots)
 
             # Step 5: Successful validation. Create assessment and promote company fields.
             async with SessionFactory() as session:
@@ -268,10 +369,8 @@ async def run_ai_analysis(
             return
 
         except Exception as exc:
-            validation_errors = (
-                _safe_validation_errors(exc) if isinstance(exc, ValidationError) else None
-            )
-            if isinstance(exc, ValidationError):
+            validation_errors = _contract_validation_errors(exc)
+            if isinstance(exc, (ValidationError, AiOutputContractError)):
                 failure_code = "AI_VALIDATION_FAILED"
                 failure_detail = "AI output did not match the structured-output contract."
             elif isinstance(exc, TimeoutError):
@@ -447,6 +546,7 @@ async def run_manual_ai_retry(claimed: ClaimedManualAiAttempt) -> None:
         serialized = json.dumps(raw_output, sort_keys=True, default=str)
         output_digest = hashlib.sha256(serialized.encode()).hexdigest()
         validated_output = OpportunityAnalysisOutput.model_validate(raw_output)
+        _validate_evidence_references(validated_output, source_snapshots)
 
         async with SessionFactory() as session:
             async with session.begin():
@@ -484,10 +584,10 @@ async def run_manual_ai_retry(claimed: ClaimedManualAiAttempt) -> None:
                 if not resolved:
                     raise ManualAiRetryError("JOB_NOT_FAILED")
     except Exception as exc:
-        if isinstance(exc, ValidationError):
+        if isinstance(exc, (ValidationError, AiOutputContractError)):
             code = "AI_VALIDATION_FAILED"
             detail = "AI output did not match the structured-output contract."
-            validation_errors = _safe_validation_errors(exc)
+            validation_errors = _contract_validation_errors(exc)
         elif isinstance(exc, TimeoutError):
             code = "AI_TIMEOUT"
             detail = "AI provider request exceeded the configured timeout."
@@ -575,14 +675,24 @@ async def _load_successful_attempts_for_session(
 
 
 def _source_snapshots(attempts: list[SourceAttempt]) -> list[dict]:
-    return [
-        {
-            "source_type": attempt.source_type.value,
-            "request_target": attempt.request_target,
-            "normalized_snapshot": attempt.normalized_snapshot,
-        }
-        for attempt in attempts
-    ]
+    return build_source_snapshots(attempts)
+
+
+def _validate_evidence_references(
+    output: OpportunityAnalysisOutput,
+    source_snapshots: list[dict],
+) -> None:
+    allowed = {snapshot["evidence_ref"] for snapshot in source_snapshots}
+    cited = {
+        evidence_ref
+        for item in output.fieldEvidence
+        for evidence_ref in item.evidenceRefs
+    }
+    unknown = sorted(cited - allowed)
+    if unknown:
+        raise AiOutputContractError(
+            f"AI output cited unknown evidence references: {', '.join(unknown)}"
+        )
 
 
 def _compute_input_hash(source_snapshots: list[dict]) -> str:
@@ -625,6 +735,14 @@ def _safe_validation_errors(exc: ValidationError) -> list[dict[str, str]]:
     ]
 
 
+def _contract_validation_errors(exc: Exception) -> list[dict[str, str]] | None:
+    if isinstance(exc, ValidationError):
+        return _safe_validation_errors(exc)
+    if isinstance(exc, AiOutputContractError):
+        return [{"path": "fieldEvidence.evidenceRefs", "message": str(exc), "type": "value_error"}]
+    return None
+
+
 async def _create_and_promote_assessment(
     session: AsyncSession,
     *,
@@ -658,6 +776,7 @@ async def _create_and_promote_assessment(
         bg_tech_landscape=background.techLandscape if background else None,
         bg_pain_points=background.painPoints if background else None,
         bg_roadmap=background.roadmap if background else None,
+        field_evidence=[item.model_dump(mode="json") for item in output.fieldEvidence],
     )
     session.add(assessment)
     await session.flush()

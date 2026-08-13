@@ -14,11 +14,12 @@ The clarified specification controls business behavior. This plan makes only tec
 ## Source Alignment and Conflicts
 
 - The clarified `spec.md` overrides earlier planning assumptions and resolves Q1–Q6.
+- RFP Section 3 fields are canonical typed fields. Other known/unknown CSV fields round-trip generically; frontend rendering is outside the MVP.
+- Budget values are `HIGH | MEDIUM | LOW | UNKNOWN` for imported storage and AI output; AI UNKNOWN
+  represents insufficient evidence rather than a retryable schema failure, and origin remains explicit.
 - LLM Recovery provenance writes use the dedicated `provenance_origin` enum value `LLM_RECOVERY`;
   the initial schema/migration set must include that value so recovery persistence remains
   schema-compatible.
-- RFP Section 3 fields are canonical typed fields. Other known/unknown CSV fields round-trip generically; frontend rendering of those additional fields is outside the MVP.
-- RFP AI budget values remain `HIGH | MEDIUM | LOW`; imported storage additionally allows `UNKNOWN` with origin.
 - The prototype source-success wording maps to `COMPLETED`; overall success is `DONE`.
 - Manual creation auto-enriches; CSV confirmation leaves records `PENDING`.
 - Apollo fields are import-only; there is no Apollo adapter or API integration.
@@ -138,11 +139,14 @@ CSV preview stores raw/canonical/additional values and classifies every parseabl
    malformed values using merged company state plus raw and normalized evidence.
 4. At least one `COMPLETED` source enables AI. No completed source makes the job `FAILED`.
 5. AI attempts use `WAITING → RUNNING → COMPLETED | FAILED`; the captured prompt and evidence control
-   every assessment/context value, while invalid structure/enums/contract fields retry automatically
+   every assessment/context value. A mandatory grounding policy prevents factual fabrication and
+   governs source reliability without adding scoring rules. Successful sanitized raw and normalized
+   snapshots receive stable evidence references; invalid structure/enums/references retry automatically
    within the configured limit. The application does not calculate or substitute fixed conclusions.
-   LLM Recovery remains best-effort, but its provenance writes require the `LLM_RECOVERY` enum value
+6. `opportunityTypes: []` and AI `budgetSignal: UNKNOWN` are valid and do not retry. UNKNOWN means
+   the collected evidence did not support a budget conclusion.
+   LLM Recovery remains best-effort; its provenance writes require the `LLM_RECOVERY` enum value
    to exist in the database schema before the worker can persist them safely.
-6. `opportunityTypes: []` is valid and does not retry. AI `UNKNOWN` budget is invalid.
 7. A valid AI attempt atomically creates/promotes the provider result as an immutable assessment and
    canonical projection. Background content is evidence synthesis rather than copied source text;
    `background.summary` is capped at 500 characters.
@@ -180,7 +184,7 @@ The coordinator enforces global concurrency and request-start interval. Expiring
 
 ## AI Output Mapping
 
-`data-model.md` is the authoritative mapping table. It explicitly maps `opportunityTypes → opportunity_types → potentialFit`, `callBrief → call_brief → bgCallBrief`, `budgetSignal` with AI origin, every `background.* → bg_* → bg*`, other potential-fit fields, provenance, analysis attempt, and assessment version. Implementation tasks must use that table and may not infer names.
+`data-model.md` is the authoritative mapping table. It explicitly maps `opportunityTypes → opportunity_types → potentialFit`, `callBrief → call_brief → bgCallBrief`, `budgetSignal` with AI origin, every `background.* → bg_* → bg*`, `fieldEvidence → field_evidence → opportunityAssessment.fieldEvidence`, other potential-fit fields, provenance, analysis attempt, and assessment version. Implementation tasks must use that table and may not infer names.
 
 ## API and Error Strategy
 

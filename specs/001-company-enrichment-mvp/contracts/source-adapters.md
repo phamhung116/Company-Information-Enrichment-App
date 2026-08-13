@@ -79,9 +79,17 @@ The merge service applies approved precedence: explicit manual input wins; later
 
 ## AI adapter
 
-`analyze(AnalysisRequest) -> raw JSON value` receives only the immutable prompt snapshot and successful source snapshots selected for the attempt. It excludes cookies, keys, tokens, passwords, authorization headers, failed-attempt payloads, and raw provider secrets.
+`analyze(AnalysisRequest) -> raw JSON value` receives only the immutable prompt snapshot and successful
+source snapshots selected for the attempt. Each input has a stable `source-attempt:{id}` evidence
+reference, source type/reliability, URL, observation time, deterministic normalized data, and the
+sanitized supporting evidence already stored for that source attempt. It excludes cookies, keys,
+tokens, passwords, authorization headers, failed-attempt payloads, full raw HTML, and provider secrets.
 
-The application validates output against `opportunity-analysis.schema.json` before persistence. `opportunityTypes: []` is valid and does not retry. Invalid structure, unsupported or duplicate opportunity values, AI `budgetSignal: UNKNOWN`, malformed JSON, and other schema violations trigger bounded automatic retry. Exhaustion records a failed AI attempt and never overwrites an older valid assessment.
+The application validates output against `opportunity-analysis.schema.json` before persistence.
+`opportunityTypes: []` and AI `budgetSignal: UNKNOWN` are valid and do not retry. Invalid structure,
+unsupported or duplicate opportunity values, malformed JSON, unknown evidence references, and other
+schema violations trigger bounded automatic retry. Exhaustion records a failed AI attempt and never
+overwrites an older valid assessment.
 
 A manual AI-only retry creates a new auditable analysis attempt against the same successful snapshots and does not call any source adapter. A new assessment is created/promoted only after validation.
 
