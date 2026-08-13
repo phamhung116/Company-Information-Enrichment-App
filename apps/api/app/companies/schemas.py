@@ -146,6 +146,7 @@ class ContactResponse(ApiModel):
     email_kind: str | None
     linkedin_url: str | None
     decision_making_role: str | None
+    source: str | None = None
 
 
 class SignalResponse(ApiModel):

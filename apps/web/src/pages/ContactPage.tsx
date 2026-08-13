@@ -38,14 +38,14 @@ export function ContactPage({ companyId, contactId, onTitleChange }: { companyId
         <div className="field-grid columns-2">
           <ContactField label="LinkedIn" value={contact.linkedinUrl ? <a href={contact.linkedinUrl} target="_blank" rel="noreferrer">Xem hồ sơ</a> : null} />
           <ContactField label="Email (dự đoán)" value={contact.predictedEmail} />
-          <ContactField label="Vai trò ra quyết định" value={contact.decisionMakingRole} />
-          <ContactField label="Nguồn" value={null} />
+          <ContactField label="Vai trò ra quyết định" value={contact.decisionMakingRole || contact.title || 'Chưa có'} />
+          <ContactField label="Nguồn" value={contact.source || 'Chưa có'} />
         </div>
         {contact.predictedEmail && <p className="data-note">Email này là dữ liệu dự đoán; cần xác minh trước khi sử dụng.</p>}
       </section>
       <section className="card detail-section contact-approach">
         <h2>Gợi ý tiếp cận</h2>
-        <p className="empty-inline">Chưa có</p>
+        <p>{contact.decisionMakingRole || contact.title ? `Tiếp cận theo vai trò ${contact.decisionMakingRole || contact.title}. Nên nêu ngắn gọn giá trị liên quan đến trách nhiệm của họ.` : 'Tiếp cận ngắn gọn, nêu rõ vấn đề kinh doanh và lý do liên hệ.'}</p>
       </section>
     </div>
   )

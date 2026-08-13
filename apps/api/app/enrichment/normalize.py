@@ -100,6 +100,10 @@ def normalize_crawl_payload(
         if cleaned is None:
             continue
 
+        if normalized_key == "additionalFields" and isinstance(cleaned, Mapping):
+            additional_fields.update(cleaned)
+            continue
+
         if normalized_key in CANONICAL_OUTPUT_FIELDS or normalized_key in SPECIAL_OUTPUT_FIELDS:
             normalized[normalized_key] = cleaned
             continue

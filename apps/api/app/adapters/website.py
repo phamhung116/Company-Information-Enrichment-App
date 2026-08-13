@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+import markdownify
 from bs4 import BeautifulSoup
 
 from app.adapters.protocols import (
@@ -53,6 +54,60 @@ _PAGE_PATH_HINTS = (
     "press",
     "hiring",
     "open-roles",
+    "investor",
+    "investors",
+    "financial",
+    "finance",
+    "ir",
+)
+_FINANCIAL_HOST_HINTS = (
+    "finance",
+    "financial",
+    "financials",
+    "investor",
+    "investors",
+    "ir",
+)
+_IGNORED_PATH_HINTS = (
+    "privacy",
+    "terms",
+    "cookie",
+    "login",
+    "signin",
+    "signup",
+    "subscribe",
+    "help",
+    "support",
+    "faq",
+    "legal",
+)
+_MAX_SITEMAP_PAGES = 6
+_MAX_INTERNAL_PAGES = 2
+_MAX_FINANCIAL_DISCOVERY_PAGES = 3
+_PAGE_PRIORITY_RULES: tuple[tuple[str, int], ...] = (
+    ("home", 100),
+    ("about", 140),
+    ("company", 130),
+    ("who-we-are", 120),
+    ("contact", 125),
+    ("careers", 150),
+    ("jobs", 150),
+    ("hiring", 145),
+    ("open-roles", 145),
+    ("solutions", 110),
+    ("service", 105),
+    ("product", 105),
+    ("blog", 95),
+    ("news", 95),
+    ("press", 95),
+    ("resources", 80),
+    ("locations", 85),
+    ("team", 75),
+    ("leadership", 75),
+    ("investor", 160),
+    ("investors", 160),
+    ("financial", 160),
+    ("finance", 160),
 )
 _JS_HEAVY_MARKERS = ("__NEXT_DATA__", "__NUXT__", "data-reactroot", "window.__INITIAL_STATE__")
 _TECH_KEYWORDS = (
@@ -87,6 +142,18 @@ _HIRING_SIGNAL_PHRASES = (
     "open positions",
     "careers",
     "jobs",
+    "tuyển dụng",
+    "cơ hội việc làm",
+    "vị trí đang mở",
+    "gia nhập đội ngũ",
+)
+_GROWTH_SIGNAL_PHRASES = (
+    "raised",
+    "series a",
+    "series b",
+    "funding",
+    "mở rộng",
+    "khai trương",
 )
 _ABOUT_PAGE_KEYWORDS = ("about", "company", "who we are", "our story", "mission", "vision")
 _CAREERS_PAGE_KEYWORDS = ("careers", "jobs", "open roles", "open positions", "join our team")
@@ -221,10 +288,10 @@ def _extract_fields(soup: BeautifulSoup, *, source_url: str) -> dict[str, Any]:
     if techs:
         candidate["technologies"] = techs
 
-    hiring_signals = _extract_hiring_signals(soup, source_url=source_url)
-    if hiring_signals:
+    signals = _extract_signals(soup, source_url=source_url)
+    if signals:
         candidate.setdefault("signals", [])
-        candidate["signals"].extend(hiring_signals)
+        candidate["signals"].extend(signals)
 
     contact_fields = _extract_contact_fields(soup, source_url=source_url)
     candidate = _merge_field_candidates(candidate, contact_fields)
@@ -414,22 +481,40 @@ def _extract_year(value: str) -> int | None:
     return None
 
 
-def _extract_hiring_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, Any]]:
+def _extract_signals(soup: BeautifulSoup, *, source_url: str) -> list[dict[str, Any]]:
     text = soup.get_text(" ", strip=True)
     lower_text = text.casefold()
-    matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_text]
-    if not matched:
-        return []
-    summary = f"Hiring-related content detected on {source_url}"
-    if matched:
-        summary += f": {', '.join(dict.fromkeys(matched))}"
-    return [
-        {
+    signals = []
+    
+    hiring_matched = [phrase for phrase in _HIRING_SIGNAL_PHRASES if phrase in lower_text]
+    if hiring_matched:
+        detail = ", ".join(dict.fromkeys(hiring_matched))
+        summary = (
+            f"Website hiring signal on {source_url}:"
+            f" detected hiring-related evidence ({detail})."
+            f" No specific role could be confirmed from the page text."
+        )
+        signals.append({
             "type": "HIRING",
             "summary": summary,
             "source_url": source_url,
-        }
-    ]
+        })
+        
+    growth_matched = [phrase for phrase in _GROWTH_SIGNAL_PHRASES if phrase in lower_text]
+    if growth_matched:
+        detail = ", ".join(dict.fromkeys(growth_matched))
+        summary = (
+            f"Website growth signal on {source_url}:"
+            f" detected growth or funding evidence ({detail})."
+            f" The page does not specify a funding round."
+        )
+        signals.append({
+            "type": "GROWTH",
+            "summary": summary,
+            "source_url": source_url,
+        })
+        
+    return signals
 
 
 def _extract_text_fields(soup: BeautifulSoup, *, source_url: str) -> dict[str, Any]:
@@ -454,15 +539,7 @@ def _extract_text_fields(soup: BeautifulSoup, *, source_url: str) -> dict[str, A
     if technologies:
         candidate["technologies"] = technologies
 
-    if any(phrase in lower_text for phrase in _HIRING_SIGNAL_PHRASES):
-        candidate.setdefault("signals", [])
-        candidate["signals"].append(
-            {
-                "type": "HIRING",
-                "summary": f"Hiring-related content detected on {source_url}",
-                "source_url": source_url,
-            }
-        )
+    # Hiring signals are already extracted globally in _extract_fields now
 
     return candidate
 
@@ -563,7 +640,7 @@ def _discover_internal_links(soup: BeautifulSoup, *, source_url: str) -> list[st
         parsed = urlsplit(absolute)
         if parsed.scheme not in {"http", "https"}:
             continue
-        if parsed.hostname and parsed.hostname.casefold() != base_host.casefold():
+        if not _is_same_domain_or_subdomain(parsed.hostname or "", base_host):
             continue
         path = (parsed.path or "").casefold()
         if any(hint in path for hint in _PAGE_PATH_HINTS):
@@ -575,10 +652,73 @@ def _discover_internal_links(soup: BeautifulSoup, *, source_url: str) -> list[st
     return links[:4]
 
 
+def _is_financial_host(hostname: str) -> bool:
+    host = hostname.casefold().removeprefix("www.")
+    return any(
+        host == hint or host.startswith(f"{hint}.") or f".{hint}." in host for hint in _FINANCIAL_HOST_HINTS
+    )
+
+
 def anchor_text_matches(anchor: Any) -> bool:
     text = " ".join(anchor.stripped_strings).casefold()
     hints = (*_PAGE_PATH_HINTS, *_ABOUT_PAGE_KEYWORDS, *_CAREERS_PAGE_KEYWORDS)
     return any(hint in text for hint in hints)
+
+
+def _is_same_domain_or_subdomain(target_host: str, base_host: str) -> bool:
+    t_host = target_host.casefold().removeprefix("www.")
+    b_host = base_host.casefold().removeprefix("www.")
+    return t_host == b_host or t_host.endswith("." + b_host)
+
+
+def _score_candidate_url(url: str, *, base_host: str) -> int:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"}:
+        return 0
+    
+    hostname = (parsed.hostname or "").casefold()
+    if not _is_same_domain_or_subdomain(hostname, base_host):
+        return 0
+
+    path = (parsed.path or "/").casefold().strip("/")
+    if not path:
+        return 100
+    if any(hint in path for hint in _IGNORED_PATH_HINTS):
+        return 0
+
+    score = 10
+    
+    t_host = hostname.removeprefix("www.")
+    if any(t_host.startswith(token + ".") for token in ("ir", "investor", "investors", "finance", "financial")):
+        score = max(score, 160)
+        
+    for hint, weight in _PAGE_PRIORITY_RULES:
+        if hint in path:
+            score = max(score, weight)
+    if "about" in path:
+        score = max(score, 140)
+    if "contact" in path:
+        score = max(score, 125)
+    if "career" in path or "job" in path or "hire" in path:
+        score = max(score, 150)
+    if any(token in path for token in ("product", "service", "solution")):
+        score = max(score, 110)
+    if any(token in path for token in ("blog", "news", "press")):
+        score = max(score, 95)
+    return score
+
+
+def _prioritize_candidate_urls(urls: list[str], *, source_url: str) -> list[str]:
+    parsed_source = urlsplit(source_url)
+    base_host = (parsed_source.hostname or "").casefold()
+    scored: list[tuple[int, int, str]] = []
+    for index, url in enumerate(_dedupe_urls(urls)):
+        score = _score_candidate_url(url, base_host=base_host)
+        if score <= 0:
+            continue
+        scored.append((score, index, url))
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [url for _score, _index, url in scored]
 
 
 async def _merge_additional_pages(
@@ -586,7 +726,7 @@ async def _merge_additional_pages(
     *,
     source_url: str,
     timeout: float,
-) -> tuple[dict[str, Any], dict[str, Any], bytes, BeautifulSoup]:
+) -> tuple[dict[str, Any], dict[str, Any], bytes, BeautifulSoup, str]:
     """Crawl likely about/careers pages and merge additional evidence."""
     response = await client.get(source_url)
     response.raise_for_status()
@@ -594,15 +734,26 @@ async def _merge_additional_pages(
     soup = BeautifulSoup(primary_html, "html.parser")
     candidate_fields = _extract_fields(soup, source_url=str(response.url))
     evidence = _extract_evidence(soup, source_url=str(response.url))
+    parsed_source = urlsplit(str(response.url))
+    source_host = parsed_source.hostname or ""
+    
+    aggregated_text_blocks = [_html_to_markdown(primary_html)]
 
     extra_urls = await _discover_sitemap_links(
         client,
         source_url=str(response.url),
         timeout=timeout,
     )
+    if _is_financial_host(source_host):
+        extra_urls.extend(_discover_financial_seed_urls(str(response.url)))
     extra_urls.extend(_discover_internal_links(soup, source_url=str(response.url)))
+    prioritized_urls = _prioritize_candidate_urls(extra_urls, source_url=str(response.url))
 
-    for extra_url in _dedupe_urls(extra_urls):
+    max_pages = _MAX_SITEMAP_PAGES + _MAX_INTERNAL_PAGES
+    if _is_financial_host(source_host):
+        max_pages += _MAX_FINANCIAL_DISCOVERY_PAGES
+
+    for extra_url in prioritized_urls[:max_pages]:
         try:
             extra_response = await client.get(extra_url)
             extra_response.raise_for_status()
@@ -615,8 +766,48 @@ async def _merge_additional_pages(
         extra_evidence = _extract_evidence(extra_soup, source_url=str(extra_response.url))
         candidate_fields = _merge_field_candidates(candidate_fields, extra_fields)
         evidence.setdefault("pages", []).append(extra_evidence)
+        md_text = _html_to_markdown(extra_html)
+        if md_text:
+            aggregated_text_blocks.append(md_text)
 
-    return candidate_fields, evidence, primary_html, soup
+    return candidate_fields, evidence, primary_html, soup, "\n\n---\n\n".join(aggregated_text_blocks)
+
+
+def _discover_financial_seed_urls(source_url: str) -> list[str]:
+    parsed = urlsplit(source_url)
+    if not parsed.scheme or not parsed.netloc:
+        return []
+
+    base = f"{parsed.scheme}://{parsed.netloc}"
+    candidates = [source_url]
+    path_seeds = (
+        "/finance",
+        "/financial",
+        "/financials",
+        "/investor",
+        "/investors",
+        "/ir",
+        "/investors/financials",
+        "/investor-relations",
+        "/investor-relations/financials",
+        "/sec-filings",
+        "/annual-reports",
+    )
+    for path in path_seeds:
+        candidates.append(urljoin(base, path))
+    return candidates
+
+
+def _html_to_markdown(html_bytes: bytes) -> str:
+    try:
+        html_str = html_bytes.decode(errors="ignore")
+        # Strip noisy HTML elements to save tokens
+        return markdownify.markdownify(
+            html_str,
+            strip=["script", "style", "nav", "footer", "header"]
+        ).strip()
+    except Exception:
+        return ""
 
 
 async def _discover_sitemap_links(
@@ -656,7 +847,7 @@ async def _discover_sitemap_links(
             parsed_extra = urlsplit(absolute)
             if parsed_extra.scheme not in {"http", "https"}:
                 continue
-            if (parsed_extra.hostname or "").casefold() != (parsed.hostname or "").casefold():
+            if not _is_same_domain_or_subdomain(parsed_extra.hostname or "", parsed.hostname or ""):
                 continue
             if absolute not in collected:
                 collected.append(absolute)
@@ -745,6 +936,10 @@ class HttpWebsiteAdapter:
     async def collect(self, request: SourceRequest) -> SourceResult:
         now = datetime.now(tz=UTC)
         target = request.target
+        
+        # Ensure scheme exists for user inputs like "acme.com"
+        if not target.startswith(("http://", "https://")):
+            target = f"https://{target}"
 
         # SSRF pre-flight on the original URL.
         try:
@@ -822,7 +1017,8 @@ class HttpWebsiteAdapter:
         async def _on_redirect(response: httpx.Response) -> None:
             location = response.headers.get("location", "")
             if location:
-                _validate_url_ssrf(location)  # raises SsrfError on failure
+                absolute_location = urljoin(str(response.url), location)
+                _validate_url_ssrf(absolute_location)  # raises SsrfError on failure
 
         async with httpx.AsyncClient(
             follow_redirects=True,
@@ -837,6 +1033,7 @@ class HttpWebsiteAdapter:
                     evidence,
                     primary_html,
                     primary_soup,
+                    aggregated_text,
                 ) = await _merge_additional_pages(client, source_url=url, timeout=timeout)
             except httpx.TimeoutException:
                 logger.info("website_timeout", extra={"url": url})
@@ -871,6 +1068,7 @@ class HttpWebsiteAdapter:
                     observed_at=datetime.now(tz=UTC),
                 )
 
+        evidence["recovery_text"] = aggregated_text
         candidate_fields = normalize_crawl_payload(candidate_fields, source_type=_SOURCE_TYPE)
         if _is_js_heavy(primary_soup, primary_html):
             browser_result = await _browser_fallback(url, timeout=timeout)

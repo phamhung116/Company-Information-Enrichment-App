@@ -231,3 +231,21 @@ class AiAnalysisAdapter(Protocol):
     """
 
     async def analyze(self, request: AnalysisRequest) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class RecoveryRequest:
+    """Input to the LLM Recovery adapter."""
+
+    company_id: uuid.UUID
+    missing_fields: list[str]
+    mapped_fields: dict[str, Any]
+    unmapped_evidence: list[dict[str, Any]]
+    recovery_text: str
+
+
+@runtime_checkable
+class RecoveryAdapter(Protocol):
+    """Adapter for recovering and validating canonical fields using LLM."""
+
+    async def recover(self, request: RecoveryRequest) -> dict[str, Any]: ...

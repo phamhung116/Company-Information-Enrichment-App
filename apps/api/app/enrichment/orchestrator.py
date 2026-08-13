@@ -38,13 +38,16 @@ from app.adapters.protocols import (
     SourceRequest,
     SourceResult,
     WebsiteAdapter,
+    RecoveryAdapter,
 )
 from app.enrichment.merge import (
     apply_source_merge,
+    apply_financial_extraction,
     persist_source_attempt_completed,
     persist_source_attempt_failed,
     persist_source_attempt_skipped,
 )
+from app.enrichment.validation import validate_company_for_recovery
 from app.enrichment.queue import ClaimedJob, finish_job_failed
 from app.infrastructure.db import SessionFactory
 from app.models.enums import SourceStatus, SourceType, SourceUsage
@@ -69,6 +72,7 @@ class AdapterSet:
     linkedin: LinkedInAdapter | None = None
     careers: CareersAdapter | None = None
     news: NewsAdapter | None = None
+    recovery: RecoveryAdapter | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +123,24 @@ class InitialJobOrchestrator:
             async with SessionFactory() as session:
                 async with session.begin():
                     await self._run_merge(session, claimed, completed_attempt_ids)
+
+        # Phase 4.25: Run a financial-only extraction pass from website corpus.
+        if completed_attempt_ids:
+            async with SessionFactory() as session:
+                async with session.begin():
+                    await self._run_financial_extraction(session, claimed, completed_attempt_ids)
+
+        # Phase 4.5: Run LLM recovery to fill missing canonical fields.
+        if completed_attempt_ids and self._adapters.recovery:
+            async with SessionFactory() as session:
+                async with session.begin():
+                    should_recover = await self._run_validation_and_recovery(
+                        session,
+                        claimed,
+                        completed_attempt_ids,
+                    )
+                    if should_recover:
+                        await self._run_recovery(session, claimed, completed_attempt_ids)
 
         # Phase 5: Register all attempts as job_source_inputs.
         all_attempt_ids = [spec.attempt_id for spec in attempt_specs]
@@ -369,6 +391,80 @@ class InitialJobOrchestrator:
             company_id=claimed.company_id,
             completed_attempts=completed_attempts,
         )
+
+    async def _run_recovery(
+        self,
+        session: AsyncSession,
+        claimed: ClaimedJob,
+        completed_attempt_ids: list[uuid.UUID],
+    ) -> None:
+        """Load COMPLETED SourceAttempt objects and run the LLM recovery pass."""
+        from sqlalchemy import select
+        from app.enrichment.recovery import run_llm_recovery
+
+        rows = await session.execute(
+            select(SourceAttempt).where(SourceAttempt.id.in_(completed_attempt_ids))
+        )
+        completed_attempts = list(rows.scalars().all())
+        await run_llm_recovery(
+            session,
+            company_id=claimed.company_id,
+            completed_attempts=completed_attempts,
+            adapter=self._adapters.recovery,
+        )
+
+    async def _run_financial_extraction(
+        self,
+        session: AsyncSession,
+        claimed: ClaimedJob,
+        completed_attempt_ids: list[uuid.UUID],
+    ) -> None:
+        """Run the financial-only extraction pass from completed website corpus."""
+        from sqlalchemy import select
+
+        rows = await session.execute(
+            select(SourceAttempt).where(SourceAttempt.id.in_(completed_attempt_ids))
+        )
+        completed_attempts = list(rows.scalars().all())
+        await apply_financial_extraction(
+            session,
+            company_id=claimed.company_id,
+            completed_attempts=completed_attempts,
+        )
+
+    async def _run_validation_and_recovery(
+        self,
+        session: AsyncSession,
+        claimed: ClaimedJob,
+        completed_attempt_ids: list[uuid.UUID],
+    ) -> bool:
+        """Validate merged company state and decide whether recovery is needed."""
+        from sqlalchemy import select
+        from app.models.tables import Company, SourceAttempt
+
+        company_row = await session.execute(select(Company).where(Company.id == claimed.company_id))
+        company = company_row.scalar_one_or_none()
+        if company is None:
+            return False
+
+        validation = validate_company_for_recovery(company)
+        if not validation.needs_recovery:
+            logger.info(
+                "orchestrator_validation_clean",
+                extra={"company_id": str(claimed.company_id), "job_id": str(claimed.job_id)},
+            )
+            return False
+
+        logger.info(
+            "orchestrator_validation_needs_recovery",
+            extra={
+                "company_id": str(claimed.company_id),
+                "job_id": str(claimed.job_id),
+                "missing_fields": validation.missing_fields,
+                "issue_count": len(validation.issues),
+            },
+        )
+        return True
 
     # ------------------------------------------------------------------
     # Phase 5 – Register job_source_inputs

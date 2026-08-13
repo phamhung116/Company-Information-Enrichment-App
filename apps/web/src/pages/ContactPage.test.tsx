@@ -6,7 +6,7 @@ import { ContactPage } from './ContactPage'
 afterEach(() => vi.restoreAllMocks())
 
 describe('ContactPage', () => {
-  it('matches the prototype contact fields without rendering email kind', async () => {
+  it('shows contact source, title fallback and a non-empty approach hint', async () => {
     const onTitleChange = vi.fn()
     vi.spyOn(api, 'contact').mockResolvedValue({
       id: 'contact-1',
@@ -16,14 +16,16 @@ describe('ContactPage', () => {
       emailKind: 'PREDICTED',
       linkedinUrl: null,
       decisionMakingRole: null,
+      source: 'LinkedIn',
     })
 
     render(<ContactPage companyId="company-1" contactId="contact-1" onTitleChange={onTitleChange} />)
 
-    expect(await screen.findByText('Vai trò ra quyết định')).toBeInTheDocument()
-    expect(screen.getByText('Nguồn')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Gợi ý tiếp cận' })).toBeInTheDocument()
-    expect(screen.queryByText('Loại email')).not.toBeInTheDocument()
+    expect(await screen.findByText('Vai trÃ² ra quyáº¿t Ä‘á»‹nh')).toBeInTheDocument()
+    expect(screen.getByText('LinkedIn')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Gá»£i Ã½ tiáº¿p cáº­n' })).toBeInTheDocument()
+    expect(screen.getByText(/Tiếp cận theo vai trò CTO/)).toBeInTheDocument()
+    expect(screen.queryByText('Loáº¡i email')).not.toBeInTheDocument()
     expect(screen.queryByText('PREDICTED')).not.toBeInTheDocument()
     expect(onTitleChange).toHaveBeenCalledWith('Alex Tan')
   })
