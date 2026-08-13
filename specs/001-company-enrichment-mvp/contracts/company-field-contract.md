@@ -25,9 +25,11 @@ All scalar canonical keys are present in `canonicalFields`; unavailable values a
 - All AI assessment and synthesized-context values are provider results driven by the job's captured
   business prompt and collected evidence. The application does not calculate hidden scores, select
   fixed opportunities/budget levels, or substitute fixed assessment text. Schema rules below validate
-  shape and vocabulary only.
+  shape, vocabulary, uncertainty semantics, and references to supplied evidence; they do not define
+  scoring criteria or fixed business conclusions.
 - Imported/database `budgetSignal`: `HIGH | MEDIUM | LOW | UNKNOWN`, with origin `IMPORTED`.
-- Structured AI `budgetSignal`: only `HIGH | MEDIUM | LOW`, with origin `AI`; `UNKNOWN` fails schema validation.
+- Structured AI `budgetSignal`: `HIGH | MEDIUM | LOW | UNKNOWN`, with origin `AI`; UNKNOWN means
+  insufficient collected evidence and does not fail schema validation.
 - `opportunityTypes`/`potentialFit` is required, unique, and may be `[]`, meaning no suitable opportunity. Non-empty values are limited to `STAFF_AUG`, `AI_PLATFORM`, `PROJECT_BASED`, and `SOLUTION_PARTNER`. `NO_FIT` is not valid.
 - Empty opportunity arrays do not trigger AI retry; structure, unsupported enum, duplicates, or other contract violations do.
 - `background.summary` is a synthesized evidence summary, not a raw source copy, and is limited to
@@ -72,6 +74,7 @@ The full authoritative table is in `data-model.md`. Required contract examples a
 | `background.summary` | `bg_summary` | `canonicalFields.bgSummary` |
 | remaining `background.*` | corresponding `bg_*` columns | corresponding `canonicalFields.bg*` fields |
 | valid attempt/version | `analysis_attempt_id`, `assessment_version` | `analysisAttemptId`, `assessmentVersion`, `activeAssessmentId` |
+| `fieldEvidence[]` | `field_evidence` JSONB | `opportunityAssessment.fieldEvidence`; source references resolve through `sources[].id` |
 
 ## Required contract tests
 
@@ -80,7 +83,8 @@ The full authoritative table is in `data-model.md`. Required contract examples a
 - Unknown future headers round-trip without schema changes.
 - Empty additional fields return `{}`.
 - `apolloLists;` imports and returns as `apolloLists`.
-- Imported `UNKNOWN` budget persists with imported origin; AI `UNKNOWN` fails.
+- Imported `UNKNOWN` budget persists with imported origin; AI `UNKNOWN` persists with AI origin and
+  requires UNKNOWN field evidence with no source references and zero confidence.
 - Empty `opportunityTypes` passes; duplicates and unsupported values fail.
 
 AC-023 and AC-024 are covered by backend contract and round-trip tests; frontend rendering is explicitly outside the MVP scope.

@@ -2,14 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hilab.example/schemas/opportunity-analysis.schema.json",
   "title": "Opportunity Analysis",
-  "description": "Validated structured output whose business judgments come from the immutable captured prompt and successful enrichment evidence; this schema constrains structure, not scoring semantics.",
+  "description": "Validated structured output whose business judgments come from the immutable captured prompt and successful enrichment evidence; this schema constrains structure, uncertainty semantics, and supplied-source references, not scoring criteria.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "fitScore",
     "opportunityTypes",
     "budgetSignal",
-    "callBrief"
+    "callBrief",
+    "fieldEvidence"
   ],
   "properties": {
     "fitScore": {
@@ -32,7 +33,7 @@
     },
     "budgetSignal": {
       "type": "string",
-      "enum": ["LOW", "MEDIUM", "HIGH"]
+      "enum": ["LOW", "MEDIUM", "HIGH", "UNKNOWN"]
     },
     "companyStage": {
       "type": ["string", "null"],
@@ -102,6 +103,40 @@
         "roadmap": {
           "type": ["string", "null"],
           "maxLength": 5000
+        }
+      }
+    },
+    "fieldEvidence": {
+      "type": "array",
+      "description": "Field-level grounding metadata. UNKNOWN uses confidence 0 and no references; other statuses cite supplied source-attempt references.",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fieldPath", "evidenceStatus", "confidence", "reason", "evidenceRefs"],
+        "properties": {
+          "fieldPath": {
+            "type": "string",
+            "enum": [
+              "fitScore", "opportunityTypes", "budgetSignal", "companyStage", "techStack",
+              "bantTimeline", "budgetEvidence", "fitNote", "callBrief", "background.summary",
+              "background.overview", "background.businessModel", "background.marketGrowth",
+              "background.techTeam", "background.techLandscape", "background.painPoints",
+              "background.roadmap"
+            ]
+          },
+          "evidenceStatus": {
+            "type": "string",
+            "enum": ["VERIFIED", "DETECTED", "INFERRED", "UNKNOWN"]
+          },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+          "evidenceRefs": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
         }
       }
     }

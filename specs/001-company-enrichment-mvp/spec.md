@@ -39,8 +39,9 @@ project constitution, prototype flows, and reference CSV in that priority order.
   promoted only after useful new source data and valid AI output exist.
 - Prompt default storage, active-version resolution, history, and job-start snapshots are foundational
   capabilities. Prompt editing and reset remain the US5 user journey.
-- Imported `budgetSignal` accepts `HIGH`, `MEDIUM`, `LOW`, or `UNKNOWN`; AI output accepts only the
-  first three. Field origin and provenance distinguish imported and AI-generated values.
+- Imported and AI-generated `budgetSignal` accept `HIGH`, `MEDIUM`, `LOW`, or `UNKNOWN`. For AI,
+  `UNKNOWN` means that collected evidence does not support a budget conclusion and MUST NOT trigger
+  retry. Field origin and provenance distinguish imported and AI-generated values.
 - Additional CSV fields are backend-only in the MVP. They round-trip through the Company Detail API;
   frontend rendering is explicitly outside scope.
 - A successfully completed source uses `COMPLETED`; `DONE` is reserved for a successfully completed
@@ -52,12 +53,16 @@ project constitution, prototype flows, and reference CSV in that priority order.
   for every AI-assessment and synthesized-context value. The application MUST NOT impose hidden
   scoring weights, fixed opportunity conclusions, fixed budget conclusions, or substitute assessment
   text that is not directed by that prompt and evidence.
-- The structured-output contract governs only field presence, data types, allowed enum values,
-  uniqueness, and safe length limits. These validation constraints do not define how the AI reaches
-  its business assessment.
+- The structured-output contract governs field presence, data types, allowed enum values,
+  uniqueness, safe length limits, evidence-status semantics, and evidence references limited to the
+  supplied source snapshots. These validation constraints do not define how the AI reaches its
+  business assessment or impose scoring criteria.
 - AI-generated background fields MUST synthesize and distill the available evidence rather than copy
   long source passages. `background.summary` MUST be concise and MUST NOT exceed 500 characters;
   optional fields unsupported by the prompt or evidence remain null rather than being invented.
+- A version-controlled mandatory grounding policy governs evidence use, uncertainty, source
+  reliability, secret handling, and factual non-fabrication. It takes precedence over conflicting
+  editable prompt text but MUST NOT add scoring criteria, weights, or fixed business conclusions.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -156,18 +161,23 @@ work is active, and inspect the final or partial company record.
     synthesized-context value is the validated provider result derived from that prompt and the
     collected evidence rather than an application-defined scoring or conclusion rule; the result
     contains a fit score from 0 through 100, a required unique `opportunityTypes` array that may be
-    empty and, if non-empty, contains only approved values, a HIGH/MEDIUM/LOW budget signal, and a
-    call brief; background content is synthesized rather than copied, `background.summary` is no
-    longer than 500 characters, and an empty opportunity array is valid and does not trigger retry.
+    empty and, if non-empty, contains only approved values, a HIGH/MEDIUM/LOW/UNKNOWN budget signal,
+    and a call brief. Each populated field has a verification status, confidence, reason, and only
+    references evidence supplied to the analysis; background content is synthesized rather than
+    copied, `background.summary` is no longer than 500 characters, and an empty opportunity array or
+    UNKNOWN budget signal is valid and does not trigger retry.
 11. **AC-016 / FR-018, FR-020** — **Given** AI output that is not valid JSON, violates its declared
     structure, has an out-of-range fit score, contains duplicate or unsupported opportunity types, or
-    contains another unsupported required value, **When** it is validated, **Then** it is not saved as
+    contains another unsupported required value or an evidence reference absent from the analysis
+    input, **When** it is validated, **Then** it is not saved as
     valid opportunity data and its failure is observable without losing successful source data;
     `opportunityTypes: []` alone is not a validation failure.
 12. **AC-017 / FR-021, FR-022** — **Given** an enrichment result with some unavailable fields,
     **When** company detail is retrieved, **Then** every approved company-data field is represented,
     missing fields are distinguishable from present values, and source, signal, and contact
-    collections remain available.
+    collections remain available. For an AI field with saved evidence, activating its verification
+    control reveals status, confidence, reason, and resolvable cited sources without changing the
+    approved section order; legacy fields without saved evidence do not fabricate a verification.
 13. **AC-036 / FR-013, FR-014, FR-015, FR-016, FR-033** — **Given** multiple sources return different
     values for an overlapping field, **When** the company record is resolved, **Then** website data
     is canonical for company contact, description, and technology fields; LinkedIn data is canonical
@@ -226,7 +236,8 @@ the complete preview, confirm the import, and verify that only valid rows create
    their supported supplied fields are preserved, and INVALID and DUPLICATE rows create nothing.
 4. **AC-043 / FR-010, FR-019, FR-025** — **Given** imported `budgetSignal` values, **When** rows are
    confirmed and later retrieved, **Then** HIGH, MEDIUM, LOW, and UNKNOWN are stored and returned with
-   imported origin/provenance, while the AI structured-output validator continues to reject UNKNOWN.
+   imported origin/provenance. AI output also accepts UNKNOWN when evidence is insufficient, records
+   AI origin, and does not retry solely because of that value.
 5. **AC-021 / FR-009** — **Given** an existing company or an earlier valid row in the shared
    workspace, **When** a manual submission or CSV row matches its normalized website, or if no
    website matches then its normalized LinkedIn URL, or if neither URL matches then its normalized
@@ -462,22 +473,28 @@ company seeds into traceable company intelligence and a structured assessment of
   collected evidence MUST be the sole sources of semantic business judgment for all AI-assessment
   and synthesized-context fields. The application MUST NOT calculate or substitute fixed fit scores,
   opportunity selections, budget conclusions, assessment text, or synthesized context. Schema and
-  validation rules MAY constrain only the output shape, supported enum vocabulary, uniqueness, and
-  safe lengths.
+  validation rules MAY constrain output shape, supported enum vocabulary, uniqueness, safe lengths,
+  evidence-status semantics, and references to supplied source snapshots. They MUST NOT introduce
+  scoring criteria or business conclusions.
 - **FR-019**: A valid opportunity assessment MUST contain a fit score from 0 through 100, a required
-  `opportunityTypes` array, a budget signal of `HIGH`, `MEDIUM`, or `LOW`, and a call brief. The array
+  `opportunityTypes` array, a budget signal of `HIGH`, `MEDIUM`, `LOW`, or `UNKNOWN`, and a call brief. The array
   MAY be empty to mean no suitable opportunity and an empty array MUST NOT trigger retry. If non-empty,
   values MUST be unique and limited to `STAFF_AUG`, `AI_PLATFORM`, `PROJECT_BASED`, and
   `SOLUTION_PARTNER`; `NO_FIT`, duplicates, and any unsupported value are invalid. Imported company
-  data MAY store budget signal `UNKNOWN`, but AI output MUST NOT produce `UNKNOWN`, and origin plus
-  provenance MUST distinguish imported from AI-generated values. AI-generated background values MUST
+  data and AI output MAY store budget signal `UNKNOWN`; for AI it means that collected evidence is
+  insufficient and MUST NOT trigger retry. Origin plus provenance MUST distinguish imported from
+  AI-generated values. Every populated AI output field MUST include a reason, confidence, evidence
+  status, and references limited to evidence supplied to that analysis; UNKNOWN evidence has no
+  references and zero confidence. AI-generated background values MUST
   distill supported evidence rather than copy long source content; `background.summary` MUST NOT
   exceed 500 characters, and unsupported optional values MUST remain null rather than be fabricated.
 - **FR-020**: Malformed or schema-invalid AI output MUST NOT be saved as valid enrichment data and
   MUST be recorded as a distinct immutable AI attempt failure without deleting successful source
   results or replacing a previously valid assessment.
 - **FR-021**: Company detail MUST make every approved company-data field available and MUST
-  distinguish unavailable fields from fields with values.
+  distinguish unavailable fields from fields with values. For AI-generated fields with saved field
+  evidence, the user MUST be able to open the verification status, confidence, reason, and cited
+  source links without changing the approved Company Detail section order.
 - **FR-022**: Company detail MUST include source outcomes, recent signals, and contacts associated
   with the company.
 - **FR-023**: Contact detail MUST include name, title, LinkedIn when available, predicted email when
@@ -684,8 +701,8 @@ authorize or require Apollo API integration.
   generic additional fields; no Company Detail frontend is required in this MVP.
 - **CF-003 — Budget signal values**: The RFP requires AI output `HIGH`, `MEDIUM`, or `LOW`; the CSV also
   contains `UNKNOWN` and blank historical values. Imported/storage values may be `HIGH`, `MEDIUM`,
-  `LOW`, or `UNKNOWN` and retain imported provenance. Structured AI output may use only the first
-  three values and MUST reject `UNKNOWN` as invalid AI output.
+  `LOW`, or `UNKNOWN` and retain imported provenance. Structured AI output may use all four values;
+  AI-generated `UNKNOWN` records AI provenance and means no supported budget conclusion was available.
 - **CF-004 — Failure visibility**: The RFP and constitution require failed source and overall states;
   the prototype models only pending, enriching, and done. The RFP and constitution have priority, so
   backend contracts include failure states even if the prototype does not display them.
@@ -743,8 +760,8 @@ authorize or require Apollo API integration.
    snapshots; manual AI-only retry creates an analysis attempt without source refetch. Previous valid
    projections remain active until valid replacement output is promoted.
 5. **Q5 — Opportunity and budget semantics**: Empty `opportunityTypes` is a valid no-opportunity
-   result; non-empty values use the four approved unique enums. Imported budget may be UNKNOWN, but
-   structured AI output may not.
+   result; non-empty values use the four approved unique enums. Imported and structured AI budget
+   may be UNKNOWN; for AI this means insufficient evidence and is not a validation failure.
 6. **Q6 — Backend-only additional CSV fields**: Known and unknown additional headers, including
    corrected `apolloLists`, are preserved and returned generically without frontend requirements.
 7. **Q7 — Prompt-driven AI semantics**: The captured prompt and collected evidence determine all
@@ -752,7 +769,8 @@ authorize or require Apollo API integration.
    provider output without substituting fixed conclusions, and bounds synthesized summaries to keep
    them concise.
 
-Q1–Q6 were approved by the user on 2026-08-10. Q7 was approved on 2026-08-12.
+Q1–Q6 were approved by the user on 2026-08-10. Q7 and the evidence-grounded AI UNKNOWN budget
+clarification were approved on 2026-08-12.
 
 ## Success Criteria *(mandatory)*
 

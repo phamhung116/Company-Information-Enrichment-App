@@ -22,9 +22,9 @@
 | AC-012 | Website adapter contract | T031, T034–T035 | T025 `test_website_supported_data` | Complete |
 | AC-013 | LinkedIn adapter/throttle | T018, T032, T035 | T029 `test_linkedin_normalizes_and_throttles` | Complete |
 | AC-014 | careers/news adapters | T033–T035 | T025 `test_best_effort_signals` | Complete |
-| AC-015 | Prompt-driven AI schema/mapping and concise synthesis | T036 | T027 `test_gemini_adapter_requests_structured_json`, `test_prompt_driven_provider_values_round_trip_without_substitution`, `test_synthesized_summary_contract_is_concise` | Complete |
-| AC-016 | schema gate/automatic attempts | T036 | T027 `test_invalid_ai_output_retries_never_promotes` | Complete |
-| AC-017 | CompanyDetail partial shape | T040, T050 | T048 `test_partial_company_detail_shape` | Complete |
+| AC-015 | Prompt-driven grounded AI schema/mapping and concise synthesis | T036 | T027 `test_gemini_adapter_requests_structured_json`, `test_prompt_driven_provider_values_round_trip_without_substitution`, `test_unknown_ai_budget_is_valid_when_evidence_is_absent`, `test_source_snapshots_include_sanitized_raw_evidence_and_stable_reference` | Complete |
+| AC-016 | schema/evidence-reference gate and automatic attempts | T036 | T027 `test_ai_output_may_only_cite_references_supplied_to_that_attempt`, `test_invalid_ai_output_retries_never_promotes` | Complete |
+| AC-017 | CompanyDetail partial shape and field-evidence disclosure | T040, T050 | T048 `test_partial_company_detail_shape`, frontend `shows traceable AI evidence on click without changing the prototype section order` | Complete |
 | AC-018 | CSV parser + 400/422 | T043–T044, T057 | T041/T057 `test_bad_csv_or_headers_rejected` | Complete |
 | AC-019 | persisted mixed preview | T043–T044 | T041 `test_mixed_preview_classification` | Complete |
 | AC-020 | transactional confirm | T045–T046 | T041 `test_confirm_imports_only_valid_rows` | Complete |
@@ -50,7 +50,7 @@
 | AC-040 | useful source retry/promotion | T034, T037, T040 | T026/T028 `test_useful_child_retry_promotes_atomically` | Complete |
 | AC-041 | retry fail/no-change retention | T037, T040, T050 | T026/T048 `test_retry_failure_or_no_change_retains_projection` | Complete |
 | AC-042 | global LinkedIn throttle/429/isolation | T018, T032, T035 | T029 `test_shared_throttle_429_exhaustion_isolation` | Complete |
-| AC-043 | imported vs AI budget origin | T036, T043, T050 | T027/T041/T042 `test_budget_origin_and_unknown_boundary` | Complete |
+| AC-043 | imported vs AI budget origin and valid AI UNKNOWN | T036, T043, T050 | T027/T041/T042 `test_unknown_ai_budget_is_valid_when_evidence_is_absent`, `test_budget_origin_and_unknown_boundary` | Complete |
 | AC-044 | bulk-delete OpenAPI/company lifecycle | T064–T066 | T066 `test_bulk_delete_companies_and_their_enrichment_history`, `test_bulk_delete_is_atomic_and_rejects_active_enrichment`, CompanyListPage confirmation/cancellation tests | Complete |
 
 For AC-023 and AC-024: **Covered by backend contract and round-trip tests; frontend rendering is explicitly outside the MVP scope.** There is no generic UI dependency or unresolved UI status.

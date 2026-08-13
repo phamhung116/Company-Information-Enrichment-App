@@ -5,6 +5,7 @@ Tests success, malformed JSON, retries, and budget validation constraints.
 
 import json
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,7 +19,7 @@ from app.adapters.gemini import GeminiAnalysisAdapter
 from app.adapters.protocols import AnalysisRequest
 from app.enrichment.analysis import run_ai_analysis
 from app.enrichment.queue import ClaimedJob
-from app.models.enums import AnalysisTrigger, JobType
+from app.models.enums import AnalysisTrigger, JobType, SourceType
 
 
 def _make_claimed_job() -> ClaimedJob:
@@ -35,6 +36,30 @@ def _make_claimed_job() -> ClaimedJob:
     )
 
 
+def _completed_source_attempt() -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        source_type=SourceType.WEBSITE,
+        request_target="https://example.com",
+        normalized_snapshot={"name": "Acme"},
+        raw_snapshot={"title": "Acme"},
+        finished_at=datetime.now(UTC),
+    )
+
+
+def _field_evidence(*paths: str, evidence_ref: str = "source-attempt:test") -> list[dict]:
+    return [
+        {
+            "fieldPath": path,
+            "evidenceStatus": "INFERRED",
+            "confidence": 0.8,
+            "reason": "Supported by the supplied test evidence.",
+            "evidenceRefs": [evidence_ref],
+        }
+        for path in paths
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Success Path
 # ---------------------------------------------------------------------------
@@ -44,13 +69,7 @@ def _make_claimed_job() -> ClaimedJob:
 async def test_run_ai_analysis_success() -> None:
     claimed = _make_claimed_job()
 
-    mock_attempts = [
-        MagicMock(
-            source_type=MagicMock(value="WEBSITE"),
-            request_target="https://example.com",
-            normalized_snapshot={"name": "Acme"},
-        )
-    ]
+    mock_attempts = [_completed_source_attempt()]
 
     with (
         patch(
@@ -107,13 +126,7 @@ async def test_run_ai_analysis_success() -> None:
 async def test_run_ai_analysis_empty_opportunities_succeeds() -> None:
     claimed = _make_claimed_job()
 
-    mock_attempts = [
-        MagicMock(
-            source_type=MagicMock(value="WEBSITE"),
-            request_target="https://example.com",
-            normalized_snapshot={"name": "Acme"},
-        )
-    ]
+    mock_attempts = [_completed_source_attempt()]
 
     # Use custom fake adapter that returns empty opportunities.
     adapter = FakeAiEmptyOpportunitiesAdapter()
@@ -173,13 +186,7 @@ async def test_run_ai_analysis_empty_opportunities_succeeds() -> None:
 async def test_run_ai_analysis_malformed_retries_and_fails() -> None:
     claimed = _make_claimed_job()
 
-    mock_attempts = [
-        MagicMock(
-            source_type=MagicMock(value="WEBSITE"),
-            request_target="https://example.com",
-            normalized_snapshot={"name": "Acme"},
-        )
-    ]
+    mock_attempts = [_completed_source_attempt()]
 
     # Use malformed fake adapter.
     adapter = FakeAiMalformedAdapter()
@@ -262,6 +269,9 @@ async def test_gemini_adapter_requests_structured_json(
         "fitNote": None,
         "callBrief": "Confirm the company's current priorities.",
         "background": None,
+        "fieldEvidence": _field_evidence(
+            "fitScore", "opportunityTypes", "budgetSignal", "callBrief"
+        ),
     }
     generate_content = AsyncMock(
         return_value=SimpleNamespace(text=json.dumps(response))
@@ -282,10 +292,11 @@ async def test_gemini_adapter_requests_structured_json(
         prompt_snapshot="Analyze only supported evidence.",
         prompt_version=1,
         source_snapshots=[
-            {
-                "source_type": "WEBSITE",
-                "normalized_snapshot": {"name": "Acme"},
-            }
+                {
+                    "evidence_ref": "source-attempt:test",
+                    "source_type": "WEBSITE",
+                    "normalized_data": {"name": "Acme"},
+                }
         ],
     )
 
@@ -299,10 +310,34 @@ async def test_gemini_adapter_requests_structured_json(
     assert "background.summary concise (maximum 500 characters)" in call.kwargs["contents"]
     assert "<source_evidence>" in call.kwargs["contents"]
     config = call.kwargs["config"]
-    assert config.system_instruction == request.prompt_snapshot
+    assert request.prompt_snapshot in config.system_instruction
+    assert "<mandatory_grounding_policy>" in config.system_instruction
+    assert "Do not assert a factual company value" in config.system_instruction
+    assert "mandatory grounding policy takes precedence" in config.system_instruction
+    assert 'apply_when="Always: before reading source data' in config.system_instruction
+    assert "fieldPath" in config.system_instruction
+    assert "evidenceStatus" in config.system_instruction
+    assert (
+        "If opportunityTypes is empty because no opportunity is supported"
+        in call.kwargs["contents"]
+    )
     assert config.response_mime_type == "application/json"
-    assert config.response_json_schema["properties"]["opportunityTypes"]["type"] == "array"
-    assert "minItems" not in config.response_json_schema["properties"]["opportunityTypes"]
+    assert config.response_schema is None
+    schema = config.response_json_schema
+    assert schema["type"] == "object"
+    assert set(schema["required"]) == set(schema["properties"])
+    assert schema["properties"]["opportunityTypes"]["items"]["enum"] == [
+        "STAFF_AUG",
+        "AI_PLATFORM",
+        "PROJECT_BASED",
+        "SOLUTION_PARTNER",
+    ]
+    assert "minItems" not in schema["properties"]["opportunityTypes"]
+    assert schema["properties"]["companyStage"]["type"] == ["string", "null"]
+    serialized_schema = json.dumps(schema)
+    assert "default" not in serialized_schema
+    assert "minLength" not in serialized_schema
+    assert "maxLength" not in serialized_schema
 
 
 def test_ai_output_rejects_unsupported_enum_aliases() -> None:
@@ -333,6 +368,17 @@ def test_missing_optional_background_is_not_fabricated() -> None:
             "budgetEvidence": "Growing engineering demand.",
             "fitNote": "Good fit.",
             "callBrief": "Call brief.",
+            "fieldEvidence": _field_evidence(
+                "fitScore",
+                "opportunityTypes",
+                "budgetSignal",
+                "companyStage",
+                "techStack",
+                "bantTimeline",
+                "budgetEvidence",
+                "fitNote",
+                "callBrief",
+            ),
         }
     )
     assert output.background is None

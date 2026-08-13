@@ -71,7 +71,8 @@ Canonical RFP Section 3 fields use typed columns. `additional_fields` stores eve
 Constraints:
 
 - `enrichment_status`: `PENDING | ENRICHING | DONE | FAILED`.
-- `budget_signal`: nullable `HIGH | MEDIUM | LOW | UNKNOWN`. `budget_signal_origin` is nullable `IMPORTED | AI`; origin `AI` permits only `HIGH | MEDIUM | LOW`.
+- `budget_signal`: nullable `HIGH | MEDIUM | LOW | UNKNOWN`. `budget_signal_origin` is nullable
+  `IMPORTED | AI`; AI UNKNOWN means insufficient collected evidence.
 - `potential_fit` stores the promoted assessment's unique `opportunityTypes`; it may be an empty array.
 - `additional_fields` is a JSON object and may be empty. Known keys include `id`, `shortDescription`, `peopleCount`, `signalCount`, `apolloRecordId`, `apolloAccountId`, `apolloAccountStage`, `apolloAccountOwner`, and `apolloLists`. Import normalizes header `apolloLists;` to `apolloLists`; unknown future headers are retained unchanged.
 - `additional_fields.shortDescription` is the one explicit enrichment exception: Website may populate
@@ -254,7 +255,8 @@ Assessments are immutable. `companies.active_assessment_id` is promoted atomical
 | `assessment_version` | increasing per company |
 | `fit_score` | integer 0..100 |
 | `opportunity_types` | approved unique enum array; required and may be empty |
-| `budget_signal` | `HIGH | MEDIUM | LOW`; `UNKNOWN` prohibited for AI |
+| `budget_signal` | `HIGH | MEDIUM | LOW | UNKNOWN`; UNKNOWN means insufficient evidence for AI |
+| `field_evidence` | required JSON list of field path, verification status, confidence, reason, and validated source-attempt evidence references |
 | `company_stage`, `tech_stack`, `bant_timeline`, `budget_evidence`, `fit_note` | structured assessment fields |
 | `call_brief` | structured AI call brief |
 | `bg_summary`, `bg_overview`, `bg_business_model`, `bg_market_growth`, `bg_tech_team`, `bg_tech_landscape`, `bg_pain_points`, `bg_roadmap` | mapped prompt-driven background values; AI `bg_summary` is a synthesized maximum-500-character summary |
@@ -285,6 +287,7 @@ application-defined assessment/context values. Unsupported optional fields remai
 | `bantTimeline` | `opportunity_assessments.bant_timeline` | `companies.bant_timeline` / `canonicalFields.bantTimeline` | AI attempt |
 | `budgetEvidence` | `opportunity_assessments.budget_evidence` | `companies.budget_evidence` / `canonicalFields.budgetEvidence` | AI attempt |
 | `fitNote` | `opportunity_assessments.fit_note` | `companies.fit_note` / `canonicalFields.fitNote` | AI attempt |
+| `fieldEvidence[]` | `opportunity_assessments.field_evidence` | `opportunityAssessment.fieldEvidence`; references `sources[].id` through `source-attempt:{id}` | AI attempt and immutable source attempt |
 | Valid assessment identity | `assessment_version`, `analysis_attempt_id` | `activeAssessmentId`, `assessmentVersion`, `analysisAttemptId` | immutable audit link |
 
 No mapping is inferred by an implementation task; this table and the versioned JSON Schema are authoritative technical mappings.

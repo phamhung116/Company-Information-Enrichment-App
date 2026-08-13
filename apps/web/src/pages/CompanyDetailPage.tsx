@@ -4,7 +4,7 @@ import { FieldGrid } from '../components/FieldGrid'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigation'
-import type { CanonicalCompanyFields, CompanyDetail, OpportunityAssessment, SourceAttempt } from '../types'
+import type { CanonicalCompanyFields, CompanyDetail, FieldEvidence, OpportunityAssessment, SourceAttempt } from '../types'
 
 const SOURCE_TYPES = ['WEBSITE', 'LINKEDIN', 'CAREERS', 'NEWS'] as const
 
@@ -121,8 +121,8 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
       <FieldGrid title="Liên hệ & mạng xã hội" items={contactAndSocialInfo(fields)} />
       <FieldGrid title="Quy mô & phân loại" items={scaleAndClassificationInfo(fields)} />
       <FieldGrid title="Tài chính" items={financialInfo(fields)} />
-      <FieldGrid title="Đánh giá AI" items={aiAssessmentInfo(fields, assessment)} />
-      <FieldGrid title="Bối cảnh (AI tổng hợp)" items={backgroundInfo(fields, assessment)} columns={1} />
+      <FieldGrid title="Đánh giá AI" items={aiAssessmentInfo(fields, assessment, company.sources)} />
+      <FieldGrid title="Bối cảnh (AI tổng hợp)" items={backgroundInfo(fields, assessment, company.sources)} columns={1} />
 
       <div className="detail-split">
         <section className="card detail-section">
@@ -170,32 +170,81 @@ function financialInfo(f: CanonicalCompanyFields) {
   ]
 }
 
-function aiAssessmentInfo(f: CanonicalCompanyFields, assessment: OpportunityAssessment | null) {
+function aiAssessmentInfo(f: CanonicalCompanyFields, assessment: OpportunityAssessment | null, sources: SourceAttempt[]) {
   return [
-    { label: 'Fit score', value: assessment?.fitScore ?? f.fitScore },
-    { label: 'Giai đoạn', value: assessment?.companyStage ?? f.companyStage },
-    { label: 'Tín hiệu ngân sách', value: assessment?.budgetSignal ?? f.budgetSignal },
-    { label: 'Loại cơ hội', value: join(assessment?.opportunityTypes ?? f.potentialFit) },
-    { label: 'Tech stack (phân loại)', value: join(assessment?.techStack ?? f.techStack) },
-    { label: 'BANT timeline', value: assessment?.bantTimeline ?? f.bantTimeline },
-    { label: 'Bằng chứng ngân sách', value: assessment?.budgetEvidence ?? f.budgetEvidence },
-    { label: 'Ghi chú fit', value: assessment?.fitNote ?? f.fitNote },
+    evidenceItem('Fit score', assessment?.fitScore ?? f.fitScore, 'fitScore', assessment, sources),
+    evidenceItem('Giai đoạn', assessment?.companyStage ?? f.companyStage, 'companyStage', assessment, sources),
+    evidenceItem('Tín hiệu ngân sách', assessment?.budgetSignal ?? f.budgetSignal, 'budgetSignal', assessment, sources),
+    evidenceItem('Loại cơ hội', join(assessment?.opportunityTypes ?? f.potentialFit), 'opportunityTypes', assessment, sources),
+    evidenceItem('Tech stack (phân loại)', join(assessment?.techStack ?? f.techStack), 'techStack', assessment, sources),
+    evidenceItem('BANT timeline', assessment?.bantTimeline ?? f.bantTimeline, 'bantTimeline', assessment, sources),
+    evidenceItem('Bằng chứng ngân sách', assessment?.budgetEvidence ?? f.budgetEvidence, 'budgetEvidence', assessment, sources),
+    evidenceItem('Ghi chú fit', assessment?.fitNote ?? f.fitNote, 'fitNote', assessment, sources),
   ]
 }
 
-function backgroundInfo(f: CanonicalCompanyFields, assessment: OpportunityAssessment | null) {
+function backgroundInfo(f: CanonicalCompanyFields, assessment: OpportunityAssessment | null, sources: SourceAttempt[]) {
   const background = assessment?.background
   return [
-    { label: 'Tóm tắt', value: background?.summary ?? f.bgSummary },
-    { label: 'Tổng quan', value: background?.overview ?? f.bgOverview },
-    { label: 'Mô hình kinh doanh', value: background?.businessModel ?? f.bgBusinessModel },
-    { label: 'Thị trường & tăng trưởng', value: background?.marketGrowth ?? f.bgMarketGrowth },
-    { label: 'Đội ngũ kỹ thuật', value: background?.techTeam ?? f.bgTechTeam },
-    { label: 'Hạ tầng công nghệ', value: background?.techLandscape ?? f.bgTechLandscape },
-    { label: 'Pain points', value: background?.painPoints ?? f.bgPainPoints },
-    { label: 'Roadmap', value: background?.roadmap ?? f.bgRoadmap },
-    { label: 'Call brief', value: assessment?.callBrief ?? f.bgCallBrief },
+    evidenceItem('Tóm tắt', background?.summary ?? f.bgSummary, 'background.summary', assessment, sources),
+    evidenceItem('Tổng quan', background?.overview ?? f.bgOverview, 'background.overview', assessment, sources),
+    evidenceItem('Mô hình kinh doanh', background?.businessModel ?? f.bgBusinessModel, 'background.businessModel', assessment, sources),
+    evidenceItem('Thị trường & tăng trưởng', background?.marketGrowth ?? f.bgMarketGrowth, 'background.marketGrowth', assessment, sources),
+    evidenceItem('Đội ngũ kỹ thuật', background?.techTeam ?? f.bgTechTeam, 'background.techTeam', assessment, sources),
+    evidenceItem('Hạ tầng công nghệ', background?.techLandscape ?? f.bgTechLandscape, 'background.techLandscape', assessment, sources),
+    evidenceItem('Pain points', background?.painPoints ?? f.bgPainPoints, 'background.painPoints', assessment, sources),
+    evidenceItem('Roadmap', background?.roadmap ?? f.bgRoadmap, 'background.roadmap', assessment, sources),
+    evidenceItem('Call brief', assessment?.callBrief ?? f.bgCallBrief, 'callBrief', assessment, sources),
   ]
+}
+
+function evidenceItem(
+  label: string,
+  value: string | number | null | undefined,
+  fieldPath: string,
+  assessment: OpportunityAssessment | null,
+  sources: SourceAttempt[],
+) {
+  const evidence = assessment?.fieldEvidence?.find((item) => item.fieldPath === fieldPath)
+  return { label, value, detail: evidence ? <EvidenceDetails label={label} evidence={evidence} sources={sources} /> : undefined }
+}
+
+function EvidenceDetails({ label, evidence, sources }: { label: string; evidence: FieldEvidence; sources: SourceAttempt[] }) {
+  return (
+    <details className="evidence-details">
+      <summary aria-label={`Kiểm chứng ${label}`}>Kiểm chứng</summary>
+      <div className="evidence-panel">
+        <div className="evidence-meta">
+          <span className={`evidence-status ${evidence.evidenceStatus.toLowerCase()}`}>{evidenceStatusLabel(evidence.evidenceStatus)}</span>
+          <span>Độ tin cậy: {Math.round(evidence.confidence * 100)}%</span>
+        </div>
+        <p>{evidence.reason}</p>
+        {evidence.evidenceRefs.length > 0 && (
+          <ul>
+            {evidence.evidenceRefs.map((reference) => {
+              const source = sourceForEvidence(reference, sources)
+              return (
+                <li key={reference}>
+                  {source?.addressOrIdentifier
+                    ? <ExternalLink href={source.addressOrIdentifier}>{sourceLabel(source.source)}</ExternalLink>
+                    : <span>{source ? sourceLabel(source.source) : reference}</span>}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+    </details>
+  )
+}
+
+function sourceForEvidence(reference: string, sources: SourceAttempt[]): SourceAttempt | undefined {
+  const prefix = 'source-attempt:'
+  return reference.startsWith(prefix) ? sources.find((source) => source.id === reference.slice(prefix.length)) : undefined
+}
+
+function evidenceStatusLabel(value: FieldEvidence['evidenceStatus']): string {
+  return ({ VERIFIED: 'Đã xác minh', DETECTED: 'Đã phát hiện', INFERRED: 'Suy luận', UNKNOWN: 'Chưa đủ dữ liệu' })[value]
 }
 
 function sourceRows(attempts: SourceAttempt[], fields: CanonicalCompanyFields) {

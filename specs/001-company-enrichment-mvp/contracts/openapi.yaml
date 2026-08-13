@@ -816,8 +816,9 @@ components:
       additionalProperties: false
       description: >-
         Contract-valid prompt-driven AI result. Business judgments come from the captured prompt and
-        evidence; the contract constrains structure rather than defining scoring semantics.
-      required: [id, assessmentVersion, analysisAttemptId, fitScore, opportunityTypes, budgetSignal, callBrief]
+        evidence; the contract constrains structure, uncertainty semantics, and supplied-source
+        references rather than defining scoring criteria.
+      required: [id, assessmentVersion, analysisAttemptId, fitScore, opportunityTypes, budgetSignal, callBrief, fieldEvidence]
       properties:
         id: { type: string, format: uuid }
         assessmentVersion: { type: integer, minimum: 1 }
@@ -827,7 +828,10 @@ components:
           type: array
           uniqueItems: true
           items: { $ref: '#/components/schemas/OpportunityType' }
-        budgetSignal: { type: string, enum: [HIGH, MEDIUM, LOW] }
+        budgetSignal:
+          type: string
+          enum: [HIGH, MEDIUM, LOW, UNKNOWN]
+          description: UNKNOWN means the collected evidence does not support a budget conclusion.
         companyStage: { type: [string, 'null'] }
         techStack: { type: array, uniqueItems: true, items: { type: string } }
         bantTimeline: { type: [string, 'null'] }
@@ -849,6 +853,29 @@ components:
             techLandscape: { type: [string, 'null'] }
             painPoints: { type: [string, 'null'] }
             roadmap: { type: [string, 'null'] }
+        fieldEvidence:
+          type: array
+          maxItems: 30
+          items: { $ref: '#/components/schemas/FieldEvidence' }
+    FieldEvidence:
+      type: object
+      additionalProperties: false
+      description: >-
+        Field-level grounding metadata. UNKNOWN requires confidence 0 and no evidenceRefs; every
+        other status requires at least one source-attempt reference supplied to the analysis.
+      required: [fieldPath, evidenceStatus, confidence, reason, evidenceRefs]
+      properties:
+        fieldPath:
+          type: string
+          enum: [fitScore, opportunityTypes, budgetSignal, companyStage, techStack, bantTimeline, budgetEvidence, fitNote, callBrief, background.summary, background.overview, background.businessModel, background.marketGrowth, background.techTeam, background.techLandscape, background.painPoints, background.roadmap]
+        evidenceStatus: { type: string, enum: [VERIFIED, DETECTED, INFERRED, UNKNOWN] }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+        evidenceRefs:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
     ImportRow:
       type: object
       required: [rowNumber, classification, values, messages]

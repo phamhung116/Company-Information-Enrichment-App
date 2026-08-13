@@ -76,7 +76,11 @@ Fake AI scenarios must demonstrate:
 1. `opportunityTypes: []` passes, creates an assessment, and causes no retry.
 2. A unique subset of `STAFF_AUG`, `AI_PLATFORM`, `PROJECT_BASED`, `SOLUTION_PARTNER` passes.
 3. Duplicate, `NO_FIT`, or any unsupported value fails schema validation and triggers bounded automatic retry.
-4. AI `budgetSignal: UNKNOWN` fails; imported `UNKNOWN` is returned with `budgetSignalOrigin: IMPORTED`.
+4. AI `budgetSignal: UNKNOWN` passes with AI origin and UNKNOWN evidence; imported `UNKNOWN` is
+   returned with `budgetSignalOrigin: IMPORTED`.
+5. A populated AI field cites only `source-attempt:{id}` values supplied to that attempt; invented
+   references fail validation and retry. In Company Detail, activate “Kiểm chứng” to inspect status,
+   confidence, reason, and the corresponding source link.
 
 ### Manual AI-only retry
 

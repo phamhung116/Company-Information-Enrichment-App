@@ -406,7 +406,10 @@ class OpportunityAssessment(UUIDPrimaryKeyMixin, Base):
         UniqueConstraint("analysis_attempt_id"),
         UniqueConstraint("company_id", "assessment_version"),
         CheckConstraint("fit_score >= 0 AND fit_score <= 100", name="assessment_fit_range"),
-        CheckConstraint("budget_signal IN ('HIGH','MEDIUM','LOW')", name="assessment_budget_known"),
+        CheckConstraint(
+            "budget_signal IN ('HIGH','MEDIUM','LOW','UNKNOWN')",
+            name="assessment_budget_allowed",
+        ),
     )
 
     company_id: Mapped[uuid.UUID] = mapped_column(
@@ -440,6 +443,9 @@ class OpportunityAssessment(UUIDPrimaryKeyMixin, Base):
     bg_tech_landscape: Mapped[str | None] = mapped_column(Text)
     bg_pain_points: Mapped[str | None] = mapped_column(Text)
     bg_roadmap: Mapped[str | None] = mapped_column(Text)
+    field_evidence: Mapped[list[dict]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
