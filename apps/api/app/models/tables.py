@@ -89,11 +89,14 @@ class Company(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ai_budget_not_unknown",
         ),
         CheckConstraint(
-            "budget_signal_origin IS NULL OR budget_signal_origin IN ('IMPORTED','AI')",
+            "budget_signal_origin IS NULL OR budget_signal_origin IN ('IMPORTED','AI','MANUAL')",
             name="budget_origin_imported_or_ai",
         ),
         CheckConstraint(
             "jsonb_typeof(additional_fields) = 'object'", name="additional_fields_object"
+        ),
+        CheckConstraint(
+            "jsonb_typeof(source_targets) = 'object'", name="source_targets_object"
         ),
     )
 
@@ -170,6 +173,9 @@ class Company(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         )
     )
     additional_fields: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    source_targets: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
 
@@ -270,7 +276,7 @@ class EnrichmentJob(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "(job_type = 'INITIAL' AND parent_job_id IS NULL) OR "
-            "(job_type = 'SOURCE_RETRY' AND parent_job_id IS NOT NULL)",
+            "(job_type IN ('SOURCE_RETRY','AI_RETRY') AND parent_job_id IS NOT NULL)",
             name="job_parent_matches_type",
         ),
     )
@@ -485,6 +491,10 @@ class Contact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     predicted_email: Mapped[str | None] = mapped_column(String(320))
     is_email_predicted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     decision_making_role: Mapped[str | None] = mapped_column(Text)
+    approach_hint: Mapped[str | None] = mapped_column(Text)
+    approach_analysis_attempt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("analysis_attempts.id", ondelete="SET NULL")
+    )
     source_attempt_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("source_attempts.id", ondelete="RESTRICT")
     )

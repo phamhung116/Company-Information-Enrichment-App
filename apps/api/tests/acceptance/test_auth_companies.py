@@ -1,9 +1,11 @@
+import uuid
+
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.infrastructure.db import SessionFactory
-from app.models.enums import EnrichmentStatus
-from app.models.tables import Company, EnrichmentJob
+from app.models.enums import DataOrigin, EnrichmentStatus
+from app.models.tables import Company, EnrichmentJob, FieldProvenance
 
 
 async def test_registration_session_logout_and_protection(client: AsyncClient) -> None:
@@ -53,6 +55,21 @@ async def test_create_list_detail_and_duplicate_conflict(
     assert detail.status_code == 200
     assert detail.json()["canonicalFields"]["name"] == "Acme Labs"
     assert detail.json()["additionalFields"] == {}
+    assert detail.json()["sourceTargets"] == {
+        "website": "https://www.acme.example/path",
+        "linkedin": "https://linkedin.com/company/acme-labs/",
+        "careers": "https://www.acme.example/careers",
+        "news": "https://news.google.com/search?q=Acme+Labs",
+    }
+    assert detail.json()["enrichmentProgress"] == {
+        "jobId": body["enrichmentJob"]["id"],
+        "jobType": "INITIAL",
+        "jobStatus": "PENDING",
+        "parentJobId": None,
+        "selectedRetrySources": [],
+        "analysisStatus": None,
+        "analysisTrigger": None,
+    }
 
     duplicate = await authenticated_client.post(
         "/api/v1/companies",
@@ -61,6 +78,101 @@ async def test_create_list_detail_and_duplicate_conflict(
     assert duplicate.status_code == 409
     assert duplicate.json()["existingCompanyId"] == company_id
     assert duplicate.json()["duplicateMatchedBy"] == "websiteDomain"
+
+
+async def test_manual_company_field_update_validates_and_records_provenance(
+    authenticated_client: AsyncClient,
+) -> None:
+    created = await authenticated_client.post(
+        "/api/v1/companies",
+        json={"name": "Editable Labs", "website": "https://editable.example"},
+    )
+    company_id = created.json()["company"]["id"]
+
+    updated = await authenticated_client.patch(
+        f"/api/v1/companies/{company_id}",
+        json={
+            "industry": "Enterprise software",
+            "employeeCount": 120,
+            "keywords": ["AI", "automation"],
+            "city": "Singapore",
+            "facebook": "https://facebook.com/editable-labs",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    fields = updated.json()["canonicalFields"]
+    assert fields["industry"] == "Enterprise software"
+    assert fields["employeeCount"] == 120
+    assert fields["keywords"] == ["AI", "automation"]
+    assert fields["facebook"] == "https://facebook.com/editable-labs"
+    assert updated.json()["manuallyEdited"] is True
+
+    async with SessionFactory() as session:
+        rows = list(
+            (
+                await session.scalars(
+                    select(FieldProvenance).where(
+                        FieldProvenance.company_id == uuid.UUID(company_id),
+                        FieldProvenance.origin == DataOrigin.MANUAL,
+                    )
+                )
+            ).all()
+        )
+    assert {row.field_name for row in rows} == {
+        "industry",
+        "employeeCount",
+        "keywords",
+        "city",
+        "facebook",
+    }
+
+    invalid = await authenticated_client.patch(
+        f"/api/v1/companies/{company_id}", json={"employeeCount": -1}
+    )
+    assert invalid.status_code == 422
+
+
+async def test_manual_source_target_update_round_trips_and_records_provenance(
+    authenticated_client: AsyncClient,
+) -> None:
+    created = await authenticated_client.post(
+        "/api/v1/companies",
+        json={"name": "Source Target Labs", "website": "https://source.example"},
+    )
+    company_id = created.json()["company"]["id"]
+
+    updated = await authenticated_client.patch(
+        f"/api/v1/companies/{company_id}",
+        json={
+            "sourceTargets": {
+                "careers": "https://jobs.source.example/openings",
+                "news": "https://news.example/source-target-labs",
+            }
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["sourceTargets"]["careers"] == (
+        "https://jobs.source.example/openings"
+    )
+    assert updated.json()["sourceTargets"]["news"] == (
+        "https://news.example/source-target-labs"
+    )
+
+    async with SessionFactory() as session:
+        rows = list(
+            (
+                await session.scalars(
+                    select(FieldProvenance).where(
+                        FieldProvenance.company_id == uuid.UUID(company_id),
+                        FieldProvenance.origin == DataOrigin.MANUAL,
+                    )
+                )
+            ).all()
+        )
+    assert {row.field_name for row in rows} == {
+        "sourceTargets.careers",
+        "sourceTargets.news",
+    }
 
 
 async def test_bulk_delete_companies_and_their_enrichment_history(

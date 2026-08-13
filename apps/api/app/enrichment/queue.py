@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import EnrichmentStatus, JobType
+from app.models.enums import EnrichmentStatus, JobType, RetryOutcome
 from app.models.tables import Company, EnrichmentJob
 
 logger = logging.getLogger("company_enrichment.enrichment.queue")
@@ -193,6 +193,29 @@ async def finish_job_failed(
             "failure_code": failure_code,
         },
     )
+
+
+async def finish_source_retry_no_change(
+    session: AsyncSession,
+    *,
+    job_id: uuid.UUID,
+) -> None:
+    """Finish a source-retry child without replacing the current company projection."""
+    now = datetime.now(tz=UTC)
+    await session.execute(
+        update(EnrichmentJob)
+        .where(
+            EnrichmentJob.id == job_id,
+            EnrichmentJob.job_type == JobType.SOURCE_RETRY,
+            EnrichmentJob.status == EnrichmentStatus.ENRICHING,
+        )
+        .values(
+            status=EnrichmentStatus.DONE,
+            retry_outcome=RetryOutcome.NO_CHANGE,
+            finished_at=now,
+        )
+    )
+    logger.info("source_retry_no_change", extra={"job_id": str(job_id)})
 
 
 async def resolve_manual_ai_done(

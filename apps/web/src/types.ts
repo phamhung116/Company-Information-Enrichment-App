@@ -96,6 +96,8 @@ export interface Contact {
   emailKind: string | null
   linkedinUrl: string | null
   decisionMakingRole: string | null
+  approachHint: string | null
+  approachAnalysisAttemptId: string | null
   source?: string | null
 }
 
@@ -133,11 +135,48 @@ export interface FieldEvidence {
 }
 
 export interface CompanyDetail extends CompanySummary {
+  sourceTargets: SourceTargets
   sourceUrls: string[]
   sources: SourceAttempt[]
   people: Contact[]
   signals: Signal[]
   opportunityAssessment: OpportunityAssessment | null
+  canonicalFieldStates?: Record<string, string>
+  enrichmentProgress?: EnrichmentProgress | null
+}
+
+export interface SourceTargets {
+  website: string | null
+  linkedin: string | null
+  careers: string | null
+  news: string | null
+}
+
+export interface EnrichmentProgress {
+  jobId: string
+  jobType: 'INITIAL' | 'SOURCE_RETRY' | 'AI_RETRY'
+  jobStatus: EnrichmentStatus
+  parentJobId: string | null
+  selectedRetrySources?: string[]
+  analysisStatus: 'WAITING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | null
+  analysisTrigger: string | null
+}
+
+export type CompanyUpdatePayload = Partial<Pick<CanonicalCompanyFields,
+  | 'name' | 'website' | 'linkedin' | 'facebook' | 'twitter' | 'companyPhone'
+  | 'street' | 'city' | 'state' | 'country' | 'postcode' | 'industry'
+  | 'employeeCount' | 'foundedYear' | 'sicCodes' | 'naicsCodes' | 'keywords'
+  | 'technologies' | 'parentCompanyName' | 'retailLocations' | 'annualRevenueUsd'
+  | 'totalFunding' | 'latestFundingRound' | 'latestFundingAmount' | 'lastRaisedAt'
+>> & { sourceTargets?: Partial<SourceTargets> }
+
+export interface EnrichmentJob {
+  id: string
+  companyId: string
+  jobType: 'INITIAL' | 'SOURCE_RETRY' | 'AI_RETRY'
+  parentJobId: string | null
+  selectedRetrySources?: string[]
+  status: EnrichmentStatus
 }
 
 export interface CompanyPage {

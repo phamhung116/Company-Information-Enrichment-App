@@ -22,10 +22,12 @@ from app.companies.schemas import (
     CompanyCreated,
     CompanyDetail,
     CompanyPage,
+    CompanyUpdate,
     ContactResponse,
 )
-from app.companies.service import create_company
+from app.companies.service import create_company, update_company
 from app.models.enums import EnrichmentStatus
+from app.models.tables import Company
 
 router = APIRouter(prefix="/companies", tags=["Companies"])
 
@@ -116,6 +118,34 @@ async def add_company(
 async def company_detail(
     company_id: uuid.UUID, current_user: CurrentUser, session: DatabaseSession
 ) -> CompanyDetail:
+    return await get_company_detail(session, company_id)
+
+
+@router.patch(
+    "/{company_id}",
+    response_model=CompanyDetail,
+    responses=documented_errors(401, 404, 409, 422, 500, 503),
+)
+async def edit_company(
+    company_id: uuid.UUID,
+    payload: CompanyUpdate,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+) -> CompanyDetail:
+    company = await session.get(Company, company_id)
+    if company is None:
+        raise AppProblem(404, "COMPANY_NOT_FOUND", "Not found", "Company not found.")
+    try:
+        await update_company(session, company=company, payload=payload)
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise AppProblem(
+            409,
+            "DUPLICATE_COMPANY",
+            "Conflict",
+            "A matching company already exists.",
+        ) from None
     return await get_company_detail(session, company_id)
 
 

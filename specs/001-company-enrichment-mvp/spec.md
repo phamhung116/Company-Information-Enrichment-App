@@ -163,8 +163,9 @@ work is active, and inspect the final or partial company record.
    job reaches a terminal state, **Then** all successful fields and provenance remain saved, the
    failed source is marked failed, and successful data is not removed or overwritten by the failure.
 6. **AC-011 / FR-017** — **Given** a terminal job with one or more FAILED sources and preserved
-   successful source snapshots, **When** an authenticated user selects failed sources to retry,
-   **Then** a child retry job is created, the original job remains unchanged, only the selected FAILED
+   successful source snapshots, or a configured source target that changed, **When** an authenticated
+   user selects eligible sources to retry, **Then** a child retry job is created, the original job
+   remains unchanged, only the selected changed-target or latest-FAILED
    sources are fetched, successful snapshots are referenced without refetching or mutation, and the
    previous canonical data and valid assessment remain active while retry work runs.
 7. **AC-012 / FR-012, FR-013** — **Given** an accessible company website with supported public home,
@@ -307,9 +308,11 @@ verify company and contact detail responses.
    values, **When** import and Company Detail retrieval complete, **Then** unknown columns round-trip
    through a generic key-value `additionalFields` object and an empty object is valid, without
    database schema-specific fields or frontend changes.
-3. **AC-025 / FR-023** — **Given** a stored contact, **When** contact detail is retrieved, **Then** the
+3. **AC-025 / FR-023** — **Given** a stored contact and a valid completed AI analysis, **When** contact detail is retrieved, **Then** the
    response includes the contact's name, title, LinkedIn URL when available, predicted email when
-   available and explicitly labeled as predicted, and decision-making role when available.
+   available and explicitly labeled as predicted, decision-making role when available, and the
+   evidence-grounded AI-generated approach recommendation linked to its analysis attempt. Before a
+   valid recommendation exists, the approach value is empty rather than synthesized by the frontend.
 4. **AC-026 / FR-019, FR-021** — **Given** a valid saved opportunity assessment, **When** company
    detail is retrieved, **Then** fit score, the possibly empty opportunity-types array, budget signal,
    and call brief are available through the backend contract.
@@ -372,6 +375,39 @@ the default, and confirm an already stored assessment is unchanged.
 6. **AC-034 / FR-032** — **Given** two authenticated accounts in the internal workspace, **When** one
    account creates a company or saves the opportunity prompt, **Then** the other account can retrieve
    that same company and current prompt without a separate account-owned copy.
+7. **AC-048 / FR-035** — **Given** manual creation has already queued an INITIAL job whose status is
+   PENDING, **When** Company Detail first loads, **Then** it exposes and displays active progress and
+   does not display the `Enrich ngay` action.
+8. **AC-049 / FR-035** — **Given** source and AI attempts are running or terminal, **When** Company
+   Detail polls progress, **Then** every displayed stage derives from persisted attempt/job state and
+   uses the prototype waiting, spinning active, green completed, red failed, or skipped treatment.
+9. **AC-050 / FR-036** — **Given** a populated or empty editable non-AI company field, **When** the
+   user edits it and selects Apply, **Then** valid data is stored and returned with MANUAL provenance;
+   selecting Cancel makes no request and leaves the value unchanged.
+10. **AC-051 / FR-036** — **Given** an invalid manual value or an identity change matching another
+    company, **When** the update is submitted, **Then** the API returns the documented validation or
+    conflict error without partially changing the company.
+11. **AC-052 / FR-037** — **Given** a company has a COMPLETED source and no active job, **When** the
+    user requests `Chạy lại AI`, **Then** an AI_RETRY child job is queued and no source attempt or
+    outbound source request is created.
+12. **AC-053 / FR-037** — **Given** company information has been manually changed after enrichment,
+    **When** AI_RETRY is processed, **Then** its immutable input contains those latest stored values;
+    fields from the previous AI assessment are not treated as input evidence and an explicit manual
+    value takes precedence over conflicting older crawled or imported representations;
+    the previous assessment remains visible until a new valid assessment is promoted and remains
+    unchanged if retry fails.
+13. **AC-054 / FR-038** — **Given** Company Detail shows Website, LinkedIn, Careers and News source
+    targets, **When** an authenticated user edits or fills a target and selects Apply, **Then** the
+    validated target is stored with MANUAL provenance and immediately returned; Cancel stores nothing.
+14. **AC-055 / FR-038** — **Given** source targets were corrected or the latest enrichment failed,
+    **When** the user selects `Retry enrich`, **Then** a new INITIAL job and new immutable source
+    attempts use the current targets without mutating prior jobs or attempts.
+15. **AC-056 / FR-038** — **Given** at least one source succeeds while another source fails, **When**
+    enrichment finishes, **Then** the failing source is `FAILED` with its reason, the successful
+    source data remains stored, and valid AI output may still make the overall job `DONE`.
+16. **AC-057 / FR-038** — **Given** a Company Detail field has no value, **Then** it displays
+    `Chưa có — sẽ được enrich`; recent signals use the prototype tag-plus-text row and its approved
+    empty state without an added card, date, or source-link presentation.
 
 ### Edge Cases
 
@@ -493,8 +529,9 @@ company seeds into traceable company intelligence and a structured assessment of
 - **FR-017**: The system MUST allow authenticated failed-source and AI-only retries while retaining
   prior successful data and attempt history. Retrying sources from any terminal job, including a DONE
   job with optional FAILED sources, MUST create a child job linked to the original; the original job
-  and successful source snapshots MUST remain immutable, and only explicitly selected FAILED sources
-  may be fetched. The child MUST reuse unchanged successful snapshots. AI MUST run only when a retried
+  and successful source snapshots MUST remain immutable, and only explicitly selected sources whose
+  latest attempt is FAILED or whose configured target changed may be fetched. The child MUST reuse
+  unchanged successful snapshots. AI MUST run only when a retried
   source produces useful new data. "Useful new data" means that, after deterministic normalization,
   the retried COMPLETED snapshot contains at least one non-empty supported field, contact, signal, or
   evidence item that is not already present in the effective reused inputs. Changes only to timestamps,
@@ -543,7 +580,11 @@ company seeds into traceable company intelligence and a structured assessment of
   type and observation date, summary, and source URL when available, while preserving an empty state
   when no signals exist.
 - **FR-023**: Contact detail MUST include name, title, LinkedIn when available, predicted email when
-  available and explicitly marked as predicted, and decision-making role when available.
+  available and explicitly marked as predicted, and decision-making role when available. When contact
+  data is supplied to a valid AI analysis, the AI MUST generate exactly one evidence-grounded approach
+  recommendation for each real supplied contact. It MUST preserve the contact identifier, MUST NOT
+  invent contacts or personal facts, and the frontend MUST display the saved result rather than a
+  hard-coded fallback. The recommendation is promoted only with valid structured AI output.
 - **FR-024**: The system MUST allow authenticated retrieval, editing, saving, and restoration of the
   opportunity-analysis prompt. A saved prompt MUST apply only to enrichment runs started after the
   save. It MUST NOT change the prompt captured by an active run or silently rewrite stored historical
@@ -598,6 +639,32 @@ company seeds into traceable company intelligence and a structured assessment of
   associated enrichment data without changing unselected companies. Cancellation MUST preserve all
   data. A group containing a company with pending or running enrichment MUST be rejected without
   partially deleting the group.
+- **FR-035**: Company Detail MUST expose the latest enrichment job, its job type/status, and latest
+  AI-attempt status. A manually created company with an automatically queued PENDING job MUST be
+  presented as processing immediately rather than as eligible for another initial enrichment. The
+  UI MUST render actual source and AI states as waiting, active, completed, failed, or skipped using
+  the prototype progress-panel visual language.
+- **FR-036**: An authenticated user MUST be able to partially update typed non-AI company information,
+  including filling currently empty values. Each changed field MUST be validated, stored with MANUAL
+  provenance, and returned immediately by Company Detail. Identity-field changes MUST re-run the
+  approved duplicate checks. Company Detail MUST provide per-field edit controls with explicit Apply
+  and Cancel actions. AI assessment and synthesized-context fields remain prompt-generated and are
+  not manually editable through this operation.
+- **FR-037**: After a company has at least one COMPLETED source attempt, an authenticated user MAY
+  request AI-only reanalysis whenever no other enrichment job is active. Each request MUST create an
+  auditable AI_RETRY child job, MUST NOT refetch an external source, MUST resolve the active prompt at
+  request time, and MUST snapshot the latest stored factual canonical, additional, contact, and signal
+  data when processing starts. Prior AI assessment/projection fields MUST NOT be reused as evidence;
+  saved manual values MUST take precedence over conflicting older representations. A prior valid
+  assessment MUST remain active until valid replacement output is promoted; a failed retry MUST leave
+  it unchanged.
+- **FR-038**: Company Detail MUST expose and allow manual Apply/Cancel editing of the effective
+  Website, LinkedIn, Careers, and News crawl targets. Website and LinkedIn remain canonical identity
+  fields; Careers and News overrides MUST be stored separately from imported `additionalFields`.
+  When no job is active, a user MAY queue a new full enrichment job after correcting a target or after
+  failure. Each run MUST create new source attempts, retain prior audit history, mark each failed
+  source independently, and preserve data from successful sources. Company Detail empty factual
+  values and recent-signal presentation MUST follow the prototype wording and structure.
 
 ### Approved Enrichment State Model
 
@@ -609,13 +676,18 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
   structured-output contract. Optional sources MAY be FAILED on a DONE job. No terminal original job
   is reopened for source collection; a DONE original is never mutated, and the permitted FAILED →
   DONE recovery adds audit history without changing prior attempts or snapshots.
-- **Failed-source retry job**: an authenticated retry of explicitly selected FAILED sources creates a
+- **Selective source-retry job**: an authenticated retry of explicitly selected sources whose latest
+  attempt is FAILED or whose configured target changed creates a
   child job linked to the terminal original: `PENDING → ENRICHING → DONE | FAILED`. It fetches only
-  selected failed sources and reuses successful original snapshots without modifying them. Useful new
+  selected eligible sources and reuses unchanged successful snapshots without modifying them. Useful new
   source data triggers AI over reused plus new snapshots. No useful new data ends DONE with
   `NO_CHANGE` only when a valid baseline assessment remains active; otherwise it ends FAILED. All
   selected sources failing or valid AI not being produced after useful data ends FAILED. The original
   remains in its terminal state throughout.
+- **Current-data AI retry job**: `PENDING → ENRICHING → DONE | FAILED`. It is a child of the latest
+  company job, creates no source attempt, and analyzes a snapshot of current stored company data. Its
+  parent and all source snapshots remain immutable. A prior valid assessment remains active while the
+  child runs and is replaced only after valid structured output is produced.
 - **Individual source attempt**: `WAITING → CRAWLING → COMPLETED | FAILED`, or `WAITING → SKIPPED`.
   Only COMPLETED denotes source success. A retry creates a new attempt; it never overwrites the prior
   attempt or raw snapshot.
@@ -627,7 +699,9 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
   Retry failure, invalid output, or no useful new source data leaves the previous assessment and
   canonical projection unchanged. A job previously FAILED only because AI failed may become DONE
   after a valid manual AI-only attempt; a failed manual attempt leaves it FAILED.
-- **Company enrichment-status projection**: before any work, a company is `PENDING`. If it has no
+- **Company enrichment-status projection**: before any work, a company is `PENDING`. A latest job in
+  PENDING or ENRICHING state is separately exposed as active progress so a queued automatic run is
+  never presented as eligible for another initial enrichment. If it has no
   active valid assessment, an accepted running INITIAL job or SOURCE_RETRY child projects `ENRICHING`;
   terminal success projects `DONE`, and terminal failure with no other active operation projects
   `FAILED`. Once a valid assessment is active, the company remains `DONE` while a source retry or
@@ -696,7 +770,8 @@ This state model is authoritative for FR-017, FR-031, AC-011, and all retry crit
   exact source/prompt inputs. Automatic, manual AI-only, and source-retry analyses remain in history;
   only a valid completed attempt may create and promote a new assessment.
 - **Contact**: A person related to a company, including name, title, LinkedIn, predicted email when
-  available, decision-making role when available, and provenance.
+  available, decision-making role when available, provenance, and optional AI-generated approach
+  guidance linked to the analysis attempt that produced it.
 - **Signal**: A recent hiring, funding, expansion, product, leadership, or other source-derived event,
   including type, date when known, content, verification state when known, and provenance.
 - **Opportunity Assessment**: Validated analysis containing fit score, opportunity types, budget
@@ -783,9 +858,7 @@ authorize or require Apollo API integration.
 - OAuth or other social sign-in.
 - Large-scale rotating proxies or LinkedIn account farms; the RFP expects one account or API key.
 - A mobile application and an Additional Information UI for generic CSV fields.
-- Manual editing of individual enriched company fields.
-- Company editing. Company deletion is limited to the explicitly confirmed single/bulk workflow in
-  FR-034 and AC-044.
+- Manual editing of AI assessment or synthesized-context fields; those values remain prompt-generated.
 - Apollo synchronization and Apollo account-management behavior. CSV-defined Apollo fields remain
   imported generic storage/response data but do not require live Apollo integration.
 - Prototype-only outreach-generation behavior not required by the RFP.

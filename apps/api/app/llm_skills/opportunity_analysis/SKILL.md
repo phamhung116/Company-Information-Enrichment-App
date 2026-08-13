@@ -18,7 +18,7 @@ for business judgment while still obeying this skill's evidence, uncertainty, an
 2. Build an internal fact ledger. Keep direct facts, deterministic detections, inferences, and unknowns separate.
 3. Resolve overlaps or conflicts using reliability, recency, and corroboration. Preserve uncertainty.
 4. Extract supported company attributes. Never fill gaps with likely or typical values.
-5. Apply the editable business prompt to the extracted facts to derive fit, opportunity, budget, timing, and approach.
+5. Apply the editable business prompt to the extracted facts to derive fit, opportunity, budget, timing, company call guidance, and per-contact approach guidance.
 6. Synthesize concise background fields. Do not convert a current fact into an unsupported roadmap or pain point.
 7. Serialize exactly one JSON object using the exact output property names.
 8. Apply the unknown-result rules before returning an empty array, null, or an evidence item without refs.
@@ -50,5 +50,7 @@ Before returning, confirm all of the following:
 - Direct facts are not confused with business judgments.
 - Separate facts are not joined into a stronger relationship unless a source explicitly connects them.
 - Missing evidence remains unknown rather than becoming a negative or invented fact.
+- Generate exactly one contact approach for each supplied `contact_candidates` item, using its exact `contactId`; return none when no contacts are supplied and never invent a person.
+- Personalize from the supplied role and company evidence only. Do not invent personal interests, relationships, communication history, authority, or recent activity.
 - Indirect signals use cautious language such as "may indicate"; never say they prove budget, need, or purchasing intent.
 - The response contains JSON only, with no markdown fence or commentary.

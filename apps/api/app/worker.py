@@ -11,7 +11,11 @@ Adapters are wired here; real adapters require their env settings to be set.
 import asyncio
 import logging
 
-from app.enrichment.analysis import claim_next_manual_ai_attempt, run_manual_ai_retry
+from app.enrichment.analysis import (
+    claim_next_manual_ai_attempt,
+    run_current_company_ai_retry,
+    run_manual_ai_retry,
+)
 from app.enrichment.orchestrator import AdapterSet, InitialJobOrchestrator
 from app.enrichment.queue import claim_next_job
 from app.infrastructure.db import SessionFactory, close_database, database_is_ready
@@ -32,8 +36,10 @@ def _build_adapter_set(settings) -> AdapterSet:
     from app.adapters.website import HttpWebsiteAdapter
 
     website = HttpWebsiteAdapter()
-    careers = None  # T033: replace with real implementation
-    news = None  # T033: replace with real implementation
+    # Careers and News are ordinary public webpages in this MVP. They use the same
+    # SSRF-safe HTTP collector but remain separate source attempts and provenance.
+    careers = HttpWebsiteAdapter()
+    news = HttpWebsiteAdapter()
 
     linkedin_actor_ids = [
         settings.apify_actor_id,
@@ -123,10 +129,12 @@ async def run() -> None:
 
             # Dispatch based on job type.
             try:
-                if claimed.job_type == JobType.INITIAL:
+                if claimed.job_type in {JobType.INITIAL, JobType.SOURCE_RETRY}:
                     await orchestrator.run(claimed)
+                elif claimed.job_type == JobType.AI_RETRY:
+                    await run_current_company_ai_retry(claimed)
                 else:
-                    # SOURCE_RETRY → T037 (retries.py, not yet implemented).
+                    # Defensive guard for future job types.
                     logger.warning(
                         "worker_unhandled_job_type",
                         extra={

@@ -84,6 +84,7 @@ async def find_duplicate(
     normalized_website_domain: str | None,
     normalized_linkedin_url: str | None,
     normalized_name: str,
+    exclude_company_id: object | None = None,
 ) -> DuplicateMatch | None:
     checks = (
         (Company.normalized_website_domain, normalized_website_domain, "websiteDomain"),
@@ -93,7 +94,10 @@ async def find_duplicate(
     for column, value, label in checks:
         if value is None:
             continue
-        company_id = await session.scalar(select(Company.id).where(column == value).limit(1))
+        statement = select(Company.id).where(column == value)
+        if exclude_company_id is not None:
+            statement = statement.where(Company.id != exclude_company_id)
+        company_id = await session.scalar(statement.limit(1))
         if company_id is not None:
             return DuplicateMatch(company_id=company_id, matched_by=label)
     return None

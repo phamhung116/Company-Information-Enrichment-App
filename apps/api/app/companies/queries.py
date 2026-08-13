@@ -1,7 +1,7 @@
 import math
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppProblem
@@ -10,14 +10,18 @@ from app.companies.schemas import (
     CompanyDetail,
     CompanyPage,
     ContactResponse,
+    EnrichmentProgress,
     SignalResponse,
     SourceAttemptResponse,
 )
+from app.companies.source_targets import resolve_source_targets
 from app.enrichment.normalize import field_status_snapshot
 from app.models.enums import EnrichmentStatus, SourceType, SourceUsage
 from app.models.tables import (
+    AnalysisAttempt,
     Company,
     Contact,
+    EnrichmentJob,
     FieldProvenance,
     JobSourceInput,
     OpportunityAssessment,
@@ -77,7 +81,13 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
     source_rows = (
         await session.execute(
             select(SourceAttempt, JobSourceInput.usage)
-            .outerjoin(JobSourceInput, JobSourceInput.source_attempt_id == SourceAttempt.id)
+            .outerjoin(
+                JobSourceInput,
+                and_(
+                    JobSourceInput.source_attempt_id == SourceAttempt.id,
+                    JobSourceInput.job_id == SourceAttempt.owning_job_id,
+                ),
+            )
             .where(SourceAttempt.company_id == company.id)
             .order_by(SourceAttempt.started_at.nullsfirst(), SourceAttempt.id)
         )
@@ -93,6 +103,21 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
             select(Signal).where(Signal.company_id == company.id).order_by(Signal.created_at)
         )
     ).all()
+
+    latest_job = await session.scalar(
+        select(EnrichmentJob)
+        .where(EnrichmentJob.company_id == company.id)
+        .order_by(EnrichmentJob.created_at.desc(), EnrichmentJob.id.desc())
+        .limit(1)
+    )
+    latest_analysis = None
+    if latest_job is not None:
+        latest_analysis = await session.scalar(
+            select(AnalysisAttempt)
+            .where(AnalysisAttempt.job_id == latest_job.id)
+            .order_by(AnalysisAttempt.attempt_number.desc())
+            .limit(1)
+        )
 
     summary = company_summary(company, assessment)
     imported_source_urls = (
@@ -139,6 +164,7 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
 
     return CompanyDetail(
         **summary.model_dump(),
+        source_targets=resolve_source_targets(company),
         source_urls=source_urls,
         sources=[
             SourceAttemptResponse(
@@ -166,6 +192,8 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
                 else None,
                 linkedin_url=contact.linkedin_url,
                 decision_making_role=contact.decision_making_role,
+                approach_hint=contact.approach_hint,
+                approach_analysis_attempt_id=contact.approach_analysis_attempt_id,
                 source=_contact_source_label(contact_source_types.get(contact.source_attempt_id)),
             )
             for contact in contacts
@@ -182,6 +210,17 @@ async def get_company_detail(session: AsyncSession, company_id: uuid.UUID) -> Co
         ],
         opportunity_assessment=assessment_payload,
         canonical_field_states=field_status_snapshot(summary.canonical_fields.model_dump()),
+        enrichment_progress=EnrichmentProgress(
+            job_id=latest_job.id,
+            job_type=latest_job.job_type.value,
+            job_status=latest_job.status,
+            parent_job_id=latest_job.parent_job_id,
+            selected_retry_sources=list(latest_job.selected_retry_sources),
+            analysis_status=latest_analysis.status.value if latest_analysis else None,
+            analysis_trigger=latest_analysis.trigger.value if latest_analysis else None,
+        )
+        if latest_job
+        else None,
     )
 
 
@@ -206,6 +245,8 @@ async def get_contact(
         email_kind="PREDICTED" if contact.predicted_email and contact.is_email_predicted else None,
         linkedin_url=contact.linkedin_url,
         decision_making_role=contact.decision_making_role,
+        approach_hint=contact.approach_hint,
+        approach_analysis_attempt_id=contact.approach_analysis_attempt_id,
         source=_contact_source_label(source_type),
     )
 

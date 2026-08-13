@@ -10,6 +10,7 @@
     "opportunityTypes",
     "budgetSignal",
     "callBrief",
+    "contactApproaches",
     "fieldEvidence"
   ],
   "properties": {
@@ -103,6 +104,27 @@
         "roadmap": {
           "type": ["string", "null"],
           "maxLength": 5000
+        }
+      }
+    },
+    "contactApproaches": {
+      "type": "array",
+      "description": "One evidence-grounded approach recommendation for every supplied real contact; empty when no contacts are supplied.",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["contactId", "approach", "evidenceRefs"],
+        "properties": {
+          "contactId": { "type": "string", "format": "uuid" },
+          "approach": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "evidenceRefs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
         }
       }
     },

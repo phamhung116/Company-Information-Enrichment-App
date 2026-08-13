@@ -65,6 +65,18 @@ _OUTPUT_QUALITY_INSTRUCTIONS = (
     "zero confidence. VERIFIED, DETECTED, and INFERRED field evidence must cite at least one "
     "supplied evidence_ref. If opportunityTypes is empty because no opportunity is supported, "
     "use UNKNOWN evidence with zero confidence and no references."
+    " When source_type is CURRENT_COMPANY, normalized_data.canonicalFields contains the latest "
+    "saved factual values and overrides conflicting or older values elsewhere in the evidence. "
+    "Fields listed in data_authority.manualOverrideFields are explicit user corrections and must "
+    "not be replaced by stale crawled or synthesized values. A CURRENT_COMPANY snapshot excludes "
+    "the prior AI assessment; reassess the company from the supplied current facts. "
+    "For every supplied contact_candidates entry, generate exactly one concise, personalized "
+    "contactApproaches item using its exact contactId. Ground the recommendation in that person's "
+    "known role plus supported company opportunity or recent-signal evidence. Cite only the "
+    "candidate's evidenceRef and other supplied evidence_ref values. Do not invent contacts, "
+    "roles, personal facts, relationships, channels, or company events. Return contactApproaches "
+    "as [] when "
+    "no contact_candidates are supplied."
 )
 
 
@@ -88,6 +100,7 @@ _GEMINI_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
         "fitNote",
         "callBrief",
         "background",
+        "contactApproaches",
         "fieldEvidence",
     ],
     "properties": {
@@ -107,6 +120,21 @@ _GEMINI_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
             "type": ["object", "null"],
             "required": _BACKGROUND_FIELDS,
             "properties": {field: _nullable_string_schema() for field in _BACKGROUND_FIELDS},
+        },
+        "contactApproaches": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["contactId", "approach", "evidenceRefs"],
+                "properties": {
+                    "contactId": {"type": "string"},
+                    "approach": {"type": "string"},
+                    "evidenceRefs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+            },
         },
         "fieldEvidence": {
             "type": "array",

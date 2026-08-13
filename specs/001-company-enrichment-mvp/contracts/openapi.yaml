@@ -204,10 +204,37 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      tags: [Companies]
+      summary: Update editable company information manually
+      operationId: updateCompany
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyUpdate' }
+      responses:
+        '200':
+          description: Updated company detail; each changed field records MANUAL provenance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /companies/{companyId}/enrichment:
     post:
       tags: [Enrichment]
-      summary: Queue an initial enrichment job, including for a CSV-imported company
+      summary: Queue a company's first enrichment job
+      description: >-
+        Creates a new immutable INITIAL job when no job is active and the company has no prior source
+        attempts. Later source retries use the source-retry operation so unchanged COMPLETED sources
+        are never fetched again.
       operationId: startEnrichment
       parameters:
         - $ref: '#/components/parameters/CompanyId'
@@ -220,6 +247,36 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /companies/{companyId}/ai-retries:
+    post:
+      tags: [Enrichment]
+      summary: Queue AI-only reanalysis from the latest stored company data
+      description: >-
+        Available after at least one source has completed and no enrichment job is active. Creates an
+        AI_RETRY child job, performs no outbound source calls, snapshots the latest canonical,
+        additional, contact and signal data when the worker starts, treats saved manual values as
+        authoritative, excludes prior AI assessment/projection fields from input evidence, and keeps
+        the previous valid assessment active until a replacement passes validation.
+      operationId: retryCompanyAiFromCurrentData
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiRetryRequest' }
+      responses:
+        '202':
+          description: AI-only retry child job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrichmentJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /companies/{companyId}/contacts/{contactId}:
@@ -263,7 +320,13 @@ paths:
   /enrichment-jobs/{jobId}/source-retries:
     post:
       tags: [Enrichment]
-      summary: Create a child job for explicitly selected failed sources
+      summary: Create a child job for explicitly selected changed or failed sources
+      description: >-
+        Accepts only sources whose current target differs from their latest attempt or whose latest
+        attempt is FAILED. The child fetches only those selected sources and reuses unchanged latest
+        COMPLETED snapshots from other sources. One completed selected source is sufficient to run AI;
+        the child is DONE only after valid AI output. If no selected source completes, the retry is
+        FAILED unless an unchanged completed snapshot and valid baseline assessment allow DONE/NO_CHANGE.
       operationId: retryFailedSources
       parameters:
         - $ref: '#/components/parameters/JobId'
@@ -608,7 +671,7 @@ components:
         budgetSignalOrigin:
           oneOf:
             - type: string
-              enum: [IMPORTED, AI]
+              enum: [IMPORTED, AI, MANUAL]
             - type: 'null'
         potentialFit:
           oneOf:
@@ -668,6 +731,63 @@ components:
         name: { type: string, minLength: 1, maxLength: 500 }
         website: { type: [string, 'null'], format: uri }
         linkedin: { type: [string, 'null'], format: uri }
+    CompanyUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: >-
+        Partial manual update for non-AI company information. Null clears a nullable value; changing
+        name, website or LinkedIn re-runs duplicate validation.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 500 }
+        website: { type: [string, 'null'], format: uri }
+        linkedin: { type: [string, 'null'], format: uri }
+        facebook: { type: [string, 'null'], format: uri }
+        twitter: { type: [string, 'null'], format: uri }
+        companyPhone: { type: [string, 'null'], maxLength: 128 }
+        street: { type: [string, 'null'] }
+        city: { type: [string, 'null'], maxLength: 255 }
+        state: { type: [string, 'null'], maxLength: 255 }
+        country: { type: [string, 'null'], maxLength: 255 }
+        postcode: { type: [string, 'null'], maxLength: 64 }
+        industry: { type: [string, 'null'] }
+        employeeCount: { type: [integer, 'null'], minimum: 0 }
+        foundedYear: { type: [integer, 'null'] }
+        sicCodes: { type: [array, 'null'], items: { type: string } }
+        naicsCodes: { type: [array, 'null'], items: { type: string } }
+        keywords: { type: [array, 'null'], items: { type: string } }
+        technologies: { type: [array, 'null'], items: { type: string } }
+        parentCompanyName: { type: [string, 'null'] }
+        retailLocations: { type: [integer, 'null'], minimum: 0 }
+        annualRevenueUsd: { type: [number, 'null'], minimum: 0 }
+        totalFunding: { type: [number, 'null'], minimum: 0 }
+        latestFundingRound: { type: [string, 'null'] }
+        latestFundingAmount: { type: [number, 'null'], minimum: 0 }
+        lastRaisedAt: { type: [string, 'null'], format: date }
+        sourceTargets:
+          $ref: '#/components/schemas/SourceTargetsUpdate'
+    SourceTargetsUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: >-
+        Partial manual override of effective crawl targets. Website and LinkedIn updates also update
+        their canonical identity fields and run duplicate validation. Null clears that explicit
+        target; Careers and News then remain intentionally unset when null was explicitly saved.
+      properties:
+        website: { type: [string, 'null'], format: uri }
+        linkedin: { type: [string, 'null'], format: uri }
+        careers: { type: [string, 'null'], format: uri }
+        news: { type: [string, 'null'], format: uri }
+    SourceTargets:
+      type: object
+      additionalProperties: false
+      required: [website, linkedin, careers, news]
+      properties:
+        website: { type: [string, 'null'], format: uri }
+        linkedin: { type: [string, 'null'], format: uri }
+        careers: { type: [string, 'null'], format: uri }
+        news: { type: [string, 'null'], format: uri }
     CompanyBulkDelete:
       type: object
       additionalProperties: false
@@ -701,8 +821,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/CompanySummary'
         - type: object
-          required: [sourceUrls, sources, people, signals, opportunityAssessment, canonicalFieldStates]
+          required: [sourceTargets, sourceUrls, sources, people, signals, opportunityAssessment, canonicalFieldStates, enrichmentProgress]
           properties:
+            sourceTargets:
+              $ref: '#/components/schemas/SourceTargets'
             sourceUrls:
               type: array
               items: { type: string, format: uri }
@@ -727,6 +849,28 @@ components:
               oneOf:
                 - $ref: '#/components/schemas/OpportunityAssessment'
                 - type: 'null'
+            enrichmentProgress:
+              oneOf:
+                - $ref: '#/components/schemas/EnrichmentProgress'
+                - type: 'null'
+    EnrichmentProgress:
+      type: object
+      additionalProperties: false
+      required: [jobId, jobType, jobStatus, parentJobId, selectedRetrySources, analysisStatus, analysisTrigger]
+      properties:
+        jobId: { type: string, format: uuid }
+        jobType: { type: string, enum: [INITIAL, SOURCE_RETRY, AI_RETRY] }
+        jobStatus: { $ref: '#/components/schemas/EnrichmentStatus' }
+        parentJobId: { type: [string, 'null'], format: uuid }
+        selectedRetrySources:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [WEBSITE, LINKEDIN, CAREERS, NEWS] }
+        analysisStatus:
+          oneOf:
+            - $ref: '#/components/schemas/AnalysisStatus'
+            - type: 'null'
+        analysisTrigger: { type: [string, 'null'] }
     SourceAttempt:
       type: object
       description: Immutable terminal history; transitions WAITING to CRAWLING to COMPLETED or FAILED, or WAITING to SKIPPED
@@ -761,7 +905,7 @@ components:
     EnrichmentJob:
       type: object
       description: >-
-        INITIAL and SOURCE_RETRY jobs transition PENDING to ENRICHING to DONE or FAILED.
+        INITIAL, SOURCE_RETRY and AI_RETRY jobs transition PENDING to ENRICHING to DONE or FAILED.
         A terminal parent is never reopened for source retry. Valid manual AI-only output is the
         sole FAILED-to-DONE recovery and creates no source attempt. DONE may contain optional
         FAILED sources; source-retry DONE/NO_CHANGE requires a still-valid baseline assessment.
@@ -769,7 +913,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         companyId: { type: string, format: uuid }
-        jobType: { type: string, enum: [INITIAL, SOURCE_RETRY] }
+        jobType: { type: string, enum: [INITIAL, SOURCE_RETRY, AI_RETRY] }
         parentJobId: { type: [string, 'null'], format: uuid }
         status: { $ref: '#/components/schemas/EnrichmentStatus' }
         selectedRetrySources:
@@ -898,7 +1042,7 @@ components:
         rows: { type: array, items: { $ref: '#/components/schemas/ImportRow' } }
     Contact:
       type: object
-      required: [id, name]
+      required: [id, name, approachHint, approachAnalysisAttemptId]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -911,6 +1055,10 @@ components:
             - type: 'null'
         linkedinUrl: { type: [string, 'null'], format: uri }
         decisionMakingRole: { type: [string, 'null'] }
+        approachHint:
+          type: [string, 'null']
+          description: Evidence-grounded approach guidance generated by a valid AI analysis; null until available
+        approachAnalysisAttemptId: { type: [string, 'null'], format: uuid }
     Signal:
       type: object
       required: [id, type, summary, observedAt]

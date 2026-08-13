@@ -1,6 +1,8 @@
 services:
   db:
-    image: postgres:16-alpine
+    build:
+      context: ./infra/postgres
+    image: hilab-prospector-db
     environment:
       POSTGRES_DB: company_enrichment
       POSTGRES_USER: app
@@ -36,6 +38,7 @@ services:
   worker:
     build:
       context: ./apps/api
+      dockerfile: Dockerfile.worker
     env_file:
       - path: .env
         required: false
