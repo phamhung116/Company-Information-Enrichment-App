@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.adapters.protocols import FailureCode, SourceRequest
@@ -18,6 +19,18 @@ def _make_request(target: str) -> SourceRequest:
         target=target,
         deadline=datetime(2099, 1, 1, tzinfo=UTC),
     )
+
+
+def test_http_404_is_reported_as_a_missing_website_page_in_vietnamese() -> None:
+    request = httpx.Request("GET", "https://acme.example/missing")
+    response = httpx.Response(404, request=request)
+    result = HttpWebsiteAdapter._map_http_error(
+        httpx.HTTPStatusError("not found", request=request, response=response)
+    )
+
+    assert result.outcome == "FAILED"
+    assert result.failure_code == FailureCode.SOURCE_INVALID_INPUT
+    assert result.failure_detail == "Trang website không tồn tại hoặc đã bị gỡ (HTTP 404)."
 
 
 # ---------------------------------------------------------------------------

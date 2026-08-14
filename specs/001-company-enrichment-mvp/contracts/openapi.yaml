@@ -419,6 +419,11 @@ paths:
       operationId: confirmImport
       parameters:
         - $ref: '#/components/parameters/ImportId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImportConfirmRequest' }
       responses:
         '200':
           description: Import completed; created companies remain PENDING
@@ -428,6 +433,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /imports/{importId}/cancel:
@@ -610,14 +616,14 @@ components:
       additionalProperties: false
       required: [email, password]
       properties:
-        email: { type: string, format: email, maxLength: 320 }
+        email: { type: string, format: email, maxLength: 320, pattern: '^[^@]+@hilab\.asia$' }
         password: { type: string, minLength: 8, maxLength: 128, writeOnly: true }
     User:
       type: object
       required: [id, email, createdAt]
       properties:
         id: { type: string, format: uuid }
-        email: { type: string, format: email }
+        email: { type: string, format: email, pattern: '^[^@]+@hilab\.asia$' }
         createdAt: { type: string, format: date-time }
     EnrichmentStatus:
       type: string
@@ -726,11 +732,21 @@ components:
     CompanyCreate:
       type: object
       additionalProperties: false
+      description: >-
+        Manual company seed. Website must be a complete HTTP(S) URL on a syntactically valid public
+        hostname. LinkedIn accepts only linkedin.com or www.linkedin.com and must identify a company
+        page using /company/{slug}; regional subdomains are invalid. Page existence is checked asynchronously.
       required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 500 }
-        website: { type: [string, 'null'], format: uri }
-        linkedin: { type: [string, 'null'], format: uri }
+        website:
+          type: [string, 'null']
+          format: uri
+          description: Complete HTTP(S) URL on a syntactically valid public hostname; no credentials
+        linkedin:
+          type: [string, 'null']
+          format: uri
+          description: LinkedIn company-page URL on linkedin.com or www.linkedin.com; regional subdomains are invalid
     CompanyUpdate:
       type: object
       additionalProperties: false
@@ -961,7 +977,8 @@ components:
       description: >-
         Contract-valid prompt-driven AI result. Business judgments come from the captured prompt and
         evidence; the contract constrains structure, uncertainty semantics, and supplied-source
-        references rather than defining scoring criteria.
+        references rather than defining scoring criteria. All human-readable generated values are
+        Vietnamese; property names, identifiers, references, and enum tokens remain unchanged.
       required: [id, assessmentVersion, analysisAttemptId, fitScore, opportunityTypes, budgetSignal, callBrief, fieldEvidence]
       properties:
         id: { type: string, format: uuid }
@@ -1027,8 +1044,23 @@ components:
         rowNumber: { type: integer, minimum: 2 }
         classification: { type: string, enum: [VALID, INVALID, DUPLICATE] }
         values: { type: object, additionalProperties: true }
-        messages: { type: array, items: { type: string } }
+        messages:
+          type: array
+          description: Vietnamese validation or duplicate reasons for the row
+          items: { type: string }
         existingCompanyId: { type: [string, 'null'], format: uuid }
+    ImportConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [selectedRowNumbers]
+      properties:
+        selectedRowNumbers:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          uniqueItems: true
+          description: CSV row numbers selected by the user; every item must identify a VALID row
+          items: { type: integer, minimum: 2 }
     ImportPreview:
       type: object
       required: [id, status, validCount, invalidCount, duplicateCount, importedCount, rows]

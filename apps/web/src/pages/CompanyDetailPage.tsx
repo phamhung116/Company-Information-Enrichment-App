@@ -4,6 +4,7 @@ import { FieldGrid } from '../components/FieldGrid'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, errorMessage } from '../lib/api'
 import { navigate } from '../lib/navigation'
+import { validateSourceUrl } from '../lib/urlValidation'
 import type { CanonicalCompanyFields, CompanyDetail, CompanyUpdatePayload, FieldEvidence, OpportunityAssessment, SourceAttempt, SourceTargets } from '../types'
 
 const SOURCE_TYPES = ['WEBSITE', 'LINKEDIN', 'CAREERS', 'NEWS'] as const
@@ -143,8 +144,13 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
   async function saveSourceTarget(event: FormEvent, source: SourceType) {
     event.preventDefault()
     if (!editingSource || editingSource.source !== source) return
-    setSavingField(true)
     setActionError('')
+    const validationError = validateSourceUrl(source, editingSource.draft)
+    if (validationError) {
+      setActionError(validationError)
+      return
+    }
+    setSavingField(true)
     try {
       const key = source.toLowerCase() as SourceTargetKey
       const value = editingSource.draft.trim() || null
@@ -294,7 +300,7 @@ export function CompanyDetailPage({ companyId, onTitleChange }: { companyId: str
                 </button>
               )}
               <StatusBadge status={source.status} />
-              {source.failureReason && <span className="source-error">{source.failureReason}</span>}
+              {source.failureReason && <span className="source-error">{sourceFailureMessage(source.type, source.failureCode, source.failureReason)}</span>}
             </div>
           ))}
         </div>
@@ -365,7 +371,7 @@ function progressSteps(company: CompanyDetail): Array<{ label: string; descripti
       { label: 'Không quét lại LinkedIn', description: 'không gọi lại nguồn bên ngoài', state: 'skipped' },
       { label: 'Không cào lại tuyển dụng & tin tức', description: 'không tạo source attempt mới', state: 'skipped' },
       { label: 'Chuẩn bị dữ liệu mới nhất', description: 'bao gồm các chỉnh sửa thủ công đã lưu', state: progress.jobStatus === 'PENDING' ? 'active' : 'completed' },
-      { label: 'AI đánh giá cơ hội', description: 'chạy prompt đang được áp dụng', state: aiState },
+      { label: 'AI đánh giá cơ hội', description: analysisProgressDescription(progress), state: aiState },
     ]
   }
 
@@ -397,7 +403,7 @@ function progressSteps(company: CompanyDetail): Array<{ label: string; descripti
     { label: 'Quét LinkedIn', description: 'nhân sự, người liên hệ, bài đăng', state: sourceState('LINKEDIN') },
     { label: 'Cào trang tuyển dụng & tin tức', description: 'careers page và báo chí', state: optional.length ? optionalState : sourceWorkTerminal ? 'skipped' : 'waiting' },
     { label: 'Phân tích dữ liệu & công nghệ', description: 'chuẩn hoá dữ liệu đã thu thập', state: dataState },
-    { label: 'AI đánh giá cơ hội', description: 'chạy prompt trong Cài đặt', state: analysisState },
+    { label: 'AI đánh giá cơ hội', description: analysisProgressDescription(progress), state: analysisState },
   ]
 }
 
@@ -417,8 +423,18 @@ function analysisProgressState(status: string | null, jobStatus: string): Progre
   if (status === 'RUNNING') return 'active'
   if (status === 'WAITING') return 'waiting'
   if (status === 'COMPLETED') return 'completed'
+  if (status === 'FAILED' && jobStatus === 'ENRICHING') return 'active'
   if (status === 'FAILED' || jobStatus === 'FAILED') return 'failed'
   return jobStatus === 'ENRICHING' ? 'waiting' : jobStatus === 'PENDING' ? 'waiting' : 'completed'
+}
+
+function analysisProgressDescription(progress: CompanyDetail['enrichmentProgress']): string {
+  if (progress?.analysisStatus === 'FAILED' && progress.jobStatus === 'ENRICHING') {
+    return 'lần thử vừa rồi chưa thành công, hệ thống đang tự động thử lại'
+  }
+  return progress?.jobType === 'AI_RETRY'
+    ? 'chạy prompt đang được áp dụng trên dữ liệu mới nhất'
+    : 'chạy prompt trong Cài đặt'
 }
 
 function isProcessing(company: CompanyDetail): boolean {
@@ -544,6 +560,9 @@ function evidenceItem(
 }
 
 function EvidenceDetails({ label, evidence, sources }: { label: string; evidence: FieldEvidence; sources: SourceAttempt[] }) {
+  const citedSources = evidence.evidenceRefs
+    .map((reference) => sourceForEvidence(reference, sources))
+    .filter((source): source is SourceAttempt => Boolean(source))
   return (
     <details className="evidence-details">
       <summary aria-label={`Kiểm chứng ${label}`}>Kiểm chứng</summary>
@@ -553,16 +572,15 @@ function EvidenceDetails({ label, evidence, sources }: { label: string; evidence
           <span>Độ tin cậy: {Math.round(evidence.confidence * 100)}%</span>
         </div>
         <p>{evidence.reason}</p>
-        {evidence.evidenceRefs.length > 0 && (
-          <ul>
-            {evidence.evidenceRefs.map((reference) => {
-              const source = sourceForEvidence(reference, sources)
-              return (
-                <li key={reference}>
-                  <span>{source ? sourceLabel(source.source) : reference}</span>
-                </li>
-              )
-            })}
+        {citedSources.length > 0 && (
+          <ul aria-label="Nguồn dẫn chứng">
+            {citedSources.map((source) => (
+              <li key={source.id}>
+                {source.addressOrIdentifier && /^https?:\/\//i.test(source.addressOrIdentifier)
+                  ? <ExternalLink href={source.addressOrIdentifier}>{sourceLabel(source.source)}</ExternalLink>
+                  : <span>{sourceLabel(source.source)}</span>}
+              </li>
+            ))}
           </ul>
         )}
       </div>
@@ -590,6 +608,7 @@ function sourceRows(company: CompanyDetail) {
       type,
       target,
       status: attempt?.status || 'WAITING',
+      failureCode: attempt?.failureCode || null,
       failureReason: attempt?.failureReason || null,
     }
   })
@@ -622,6 +641,30 @@ function formatMoney(value: number | null): string | null { return value === nul
 function formatDate(value: string): string { return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(new Date(value)) }
 function initials(value: string): string { return value.split(/\s+/).filter(Boolean).slice(-2).map((part) => part[0]?.toUpperCase()).join('') }
 function sourceLabel(value: string): string { return ({ WEBSITE: 'Website', LINKEDIN: 'LinkedIn', CAREERS: 'Tuyển dụng', NEWS: 'Tin tức' } as Record<string, string>)[value] || value }
+function sourceFailureMessage(source: SourceType, code: string | null, detail: string): string {
+  if (/\b404\b/.test(detail)) {
+    return source === 'LINKEDIN'
+      ? 'Trang công ty LinkedIn không tồn tại, đã bị gỡ hoặc không công khai.'
+      : 'Trang không tồn tại hoặc đã bị gỡ (HTTP 404).'
+  }
+  if (code === 'SOURCE_NO_DATA' || /no useful company data|returned no records/i.test(detail)) {
+    return source === 'LINKEDIN'
+      ? 'Không tìm thấy dữ liệu công ty trên LinkedIn. Trang có thể không tồn tại, đã bị gỡ hoặc không công khai.'
+      : 'Trang truy cập được nhưng không có dữ liệu phù hợp để enrich.'
+  }
+  const translated = ({
+    SOURCE_INVALID_INPUT: 'URL nguồn không hợp lệ hoặc trang từ chối yêu cầu.',
+    SOURCE_UNAVAILABLE: 'Không thể truy cập nguồn lúc này. Tên miền có thể không tồn tại hoặc dịch vụ đang gián đoạn.',
+    SOURCE_TIMEOUT: 'Nguồn phản hồi quá chậm và đã hết thời gian chờ.',
+    SOURCE_RATE_LIMITED: 'Nguồn đang giới hạn số lượt truy cập. Vui lòng thử lại sau.',
+    SOURCE_AUTH_REQUIRED: 'Nguồn yêu cầu thông tin truy cập hợp lệ.',
+    SOURCE_BLOCKED: 'Nguồn đã chặn yêu cầu thu thập dữ liệu.',
+    SOURCE_UNSAFE_TARGET: 'URL nguồn không an toàn nên hệ thống đã từ chối truy cập.',
+    SOURCE_PARSE_FAILED: 'Đã truy cập nguồn nhưng không thể đọc dữ liệu trả về.',
+  } as Record<string, string>)[code || '']
+  if (translated) return translated
+  return detail
+}
 function opportunityLabel(value: string): string { return ({ STAFF_AUG: 'Staff augmentation', AI_PLATFORM: 'AI platform', PROJECT_BASED: 'Project-based', SOLUTION_PARTNER: 'Solution partner' } as Record<string, string>)[value] || value }
 
 function employeeCountValue(employeeCount: number | null, additionalFields: Record<string, unknown>): string | null {

@@ -102,9 +102,9 @@ export function CompanyListPage() {
           <span className="sr-only">Lọc trạng thái</span>
           <select value={status} onChange={(event) => { setSelectedIds(new Set()); setPage(1); setStatus(event.target.value) }}>
             <option value="">Tất cả trạng thái</option>
-            <option value="PENDING">Pending</option>
-            <option value="DONE">Done</option>
-            <option value="FAILED">Failed</option>
+            <option value="PENDING">Chưa enrich</option>
+            <option value="DONE">Đã enrich</option>
+            <option value="FAILED">Thất bại</option>
           </select>
         </label>
       </div>

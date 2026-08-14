@@ -97,7 +97,7 @@ class ApifyLinkedInAdapter:
             return failed_result(
                 _SOURCE_TYPE,
                 failure_code=FailureCode.SOURCE_INVALID_INPUT,
-                failure_detail="Target is not a valid LinkedIn company URL.",
+                failure_detail="URL không phải là trang công ty LinkedIn hợp lệ.",
                 observed_at=now,
             )
 
@@ -262,8 +262,8 @@ class ApifyLinkedInAdapter:
                     _SOURCE_TYPE,
                     failure_code=FailureCode.SOURCE_NO_DATA,
                     failure_detail=(
-                        "LinkedIn actors returned no useful company data. "
-                        f"Failures: {failures}"
+                        "Không tìm thấy dữ liệu công ty trên LinkedIn. Trang có thể không tồn tại, "
+                        "đã bị gỡ hoặc không công khai."
                     ),
                     observed_at=datetime.now(tz=UTC),
                 )

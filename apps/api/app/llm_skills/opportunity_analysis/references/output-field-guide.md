@@ -2,6 +2,9 @@
 
 Return structured JSON only.
 
+All human-readable values must be written in Vietnamese. Keep property names, identifiers,
+evidence refs, and enum tokens unchanged. Preserve proper names and technical terms when needed.
+
 Return exactly one JSON object with these top-level fields:
 
 ```json
@@ -28,7 +31,7 @@ Return exactly one JSON object with these top-level fields:
   "contactApproaches": [
     {
       "contactId": "exact-contact-uuid-from-input",
-      "approach": "Concise evidence-grounded recommendation for this contact.",
+      "approach": "Gợi ý tiếp cận ngắn gọn, dựa trên bằng chứng cho người liên hệ này.",
       "evidenceRefs": ["source-attempt:exact-id-from-input"]
     }
   ],
@@ -37,7 +40,7 @@ Return exactly one JSON object with these top-level fields:
       "fieldPath": "fitScore",
       "evidenceStatus": "INFERRED",
       "confidence": 0.75,
-      "reason": "Explain how cited facts support this assessment.",
+      "reason": "Giải thích ngắn gọn cách các dữ kiện được dẫn chiếu hỗ trợ đánh giá này.",
       "evidenceRefs": ["source-attempt:exact-id-from-input"]
     }
   ]
@@ -64,6 +67,11 @@ or any alias.
   opportunities or signals. Do not invent personal facts, relationships, authority, or activity.
   Return `[]` when no contact candidates are supplied.
 - `fieldEvidence`: one entry per required field and per populated optional field.
+
+Each supported `fieldEvidence.reason` should contain two to four concise Vietnamese sentences. It
+must state the conclusion, identify concrete facts from the cited evidence, and describe uncertainty
+or conflicting evidence when relevant. Cite multiple independent relevant refs when they materially
+support the conclusion, but never add unrelated refs or expose internal ref identifiers in prose.
 
 For `fieldEvidence`:
 
@@ -94,7 +102,7 @@ Valid evidence for an empty opportunity result caused by insufficient evidence:
   "fieldPath": "opportunityTypes",
   "evidenceStatus": "UNKNOWN",
   "confidence": 0,
-  "reason": "The supplied evidence does not support any allowed opportunity type.",
+  "reason": "Dữ liệu được cung cấp chưa hỗ trợ loại cơ hội nào trong danh sách cho phép.",
   "evidenceRefs": []
 }
 ```

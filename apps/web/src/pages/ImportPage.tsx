@@ -12,6 +12,7 @@ export function ImportPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set())
 
   async function upload(file: File | undefined) {
     if (!file) return
@@ -23,7 +24,13 @@ export function ImportPage() {
     setError('')
     setBusy(true)
     try {
-      setPreview(await api.previewImport(file))
+      const result = await api.previewImport(file)
+      setPreview(result)
+      setSelectedRows(new Set(
+        result.rows
+          .filter((row) => row.classification === 'VALID')
+          .map((row) => row.rowNumber),
+      ))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -36,7 +43,7 @@ export function ImportPage() {
     setBusy(true)
     setError('')
     try {
-      setPreview(await api.confirmImport(preview.id))
+      setPreview(await api.confirmImport(preview.id, [...selectedRows].sort((a, b) => a - b)))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -68,6 +75,24 @@ export function ImportPage() {
   }
 
   const confirmed = preview?.status === 'CONFIRMED'
+  const validRowNumbers = preview?.rows
+    .filter((row) => row.classification === 'VALID')
+    .map((row) => row.rowNumber) ?? []
+  const allValidSelected = validRowNumbers.length > 0
+    && validRowNumbers.every((rowNumber) => selectedRows.has(rowNumber))
+
+  function toggleRow(rowNumber: number) {
+    setSelectedRows((current) => {
+      const next = new Set(current)
+      if (next.has(rowNumber)) next.delete(rowNumber)
+      else next.add(rowNumber)
+      return next
+    })
+  }
+
+  function toggleAllValid() {
+    setSelectedRows(allValidSelected ? new Set() : new Set(validRowNumbers))
+  }
 
   return (
     <div className={preview ? 'wide-page' : 'narrow-page import-narrow'}>
@@ -107,7 +132,6 @@ export function ImportPage() {
             <Summary label="Hợp lệ" value={preview.validCount} tone="success" />
             <Summary label="Có lỗi" value={preview.invalidCount} tone="danger" />
             <Summary label="Trùng lặp" value={preview.duplicateCount} tone="warning" />
-            <Summary label="Đã import" value={preview.importedCount} tone="info" />
           </div>
           <div className="card preview-card">
             <div className="preview-heading">
@@ -116,10 +140,11 @@ export function ImportPage() {
             </div>
             <div className="preview-table-wrap">
               <table className="preview-table">
-                <thead><tr><th>Dòng</th><th>Công ty</th><th>Website</th><th>LinkedIn</th><th>Kết quả</th><th>Thông báo</th></tr></thead>
+                <thead><tr><th className="preview-selection"><input type="checkbox" aria-label="Chọn tất cả dòng hợp lệ" checked={allValidSelected} disabled={confirmed || validRowNumbers.length === 0} onChange={toggleAllValid} /></th><th>Dòng</th><th>Công ty</th><th>Website</th><th>LinkedIn</th><th>Kết quả</th><th>Thông báo</th></tr></thead>
                 <tbody>
                   {preview.rows.map((row) => (
                     <tr key={row.rowNumber}>
+                      <td className="preview-selection"><input type="checkbox" aria-label={`Chọn dòng ${row.rowNumber}`} checked={selectedRows.has(row.rowNumber)} disabled={confirmed || row.classification !== 'VALID'} onChange={() => toggleRow(row.rowNumber)} /></td>
                       <td>{row.rowNumber}</td>
                       <td>{displayValue(row.values.name)}</td>
                       <td>{displayValue(row.values.website)}</td>
@@ -137,8 +162,8 @@ export function ImportPage() {
               ) : (
                 <>
                   <button className="button secondary" type="button" disabled={busy} onClick={() => void cancel()}>Huỷ import</button>
-                  <button className="button primary" type="button" disabled={busy || preview.validCount === 0} onClick={() => void confirm()}>
-                    {busy ? 'Đang import…' : `Import ${preview.validCount} dòng hợp lệ`}
+                  <button className="button primary" type="button" disabled={busy || selectedRows.size === 0} onClick={() => void confirm()}>
+                    {busy ? 'Đang import…' : `Import ${selectedRows.size} dòng đã chọn`}
                   </button>
                 </>
               )}

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hilab.example/schemas/opportunity-analysis.schema.json",
   "title": "Opportunity Analysis",
-  "description": "Validated structured output whose business judgments come from the immutable captured prompt and successful enrichment evidence; this schema constrains structure, uncertainty semantics, and supplied-source references, not scoring criteria.",
+  "description": "Validated structured output whose business judgments come from the immutable captured prompt and successful enrichment evidence. Human-readable generated values must be Vietnamese; property names, identifiers, evidence references, and enum tokens remain unchanged. This schema constrains structure, uncertainty semantics, and supplied-source references, not scoring criteria.",
   "type": "object",
   "additionalProperties": false,
   "required": [

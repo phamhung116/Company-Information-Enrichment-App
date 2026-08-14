@@ -85,6 +85,28 @@ def test_source_snapshots_preserve_missing_data_without_fabrication() -> None:
     assert snapshots[0]["observed_at"] is None
 
 
+def test_source_snapshots_bound_analysis_payload_without_mutating_audit_data() -> None:
+    recovery_text = "x" * 50_000
+    recent_posts = [f"post-{index}-" + ("y" * 5_000) for index in range(50)]
+    raw_snapshot = {"recovery_text": recovery_text, "nested": {"posts": recent_posts}}
+    attempt = SimpleNamespace(
+        id=uuid.uuid4(),
+        source_type=SourceType.WEBSITE,
+        request_target="https://acme.example",
+        normalized_snapshot={"name": "Acme", "additionalFields": {"posts": recent_posts}},
+        raw_snapshot=raw_snapshot,
+        finished_at=datetime(2026, 8, 12, tzinfo=UTC),
+    )
+
+    snapshot = build_source_snapshots([attempt])[0]
+
+    assert len(snapshot["supporting_evidence"]["recovery_text"]) < len(recovery_text)
+    assert len(snapshot["supporting_evidence"]["nested"]["posts"]) == 30
+    assert len(snapshot["normalized_data"]["additionalFields"]["posts"]) == 30
+    assert raw_snapshot["recovery_text"] == recovery_text
+    assert len(raw_snapshot["nested"]["posts"]) == 50
+
+
 def test_ai_output_may_only_cite_references_supplied_to_that_attempt() -> None:
     output = _core_output("source-attempt:invented")
 
@@ -146,3 +168,8 @@ def test_runtime_loader_includes_reference_routing_and_skill_content() -> None:
     assert "Never say hiring, expansion, or company size proves" in guidance
     assert "does not prove that the vacancy requires that stack" in guidance
     assert "A completed expansion, current product, or current hiring activity" in guidance
+    assert "Write every human-readable generated value in Vietnamese" in guidance
+    assert "Use two to four Vietnamese sentences where evidence exists" in guidance
+    assert (
+        "Keep JSON property names, evidence refs, identifiers, and contract enum values" in guidance
+    )

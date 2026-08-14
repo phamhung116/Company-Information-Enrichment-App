@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     ai_provider: str = "mock"
     ai_max_retries: int = Field(default=3, ge=0, le=10)
     ai_timeout_seconds: PositiveFloat = 120
+    ai_retry_base_delay_seconds: float = Field(default=5, ge=0, le=300)
+    ai_retry_max_delay_seconds: float = Field(default=60, ge=0, le=600)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.6-flash"
     linkedin_enabled: bool = False

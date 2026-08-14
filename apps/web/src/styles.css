@@ -111,6 +111,7 @@ select { min-width: 170px; }
 .form-card { padding: 28px; }
 .form-stack { display: flex; flex-direction: column; gap: 18px; }
 .form-stack label { display: flex; flex-direction: column; gap: 6px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.field-help { color: var(--muted); font-size: 12px; font-weight: 400; }
 .form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
 .inline-error { padding: 11px 13px; border-radius: 10px; background: #faebea; color: #9f1f17; font-size: 13px; line-height: 1.45; }
 
@@ -143,7 +144,7 @@ select { min-width: 170px; }
 .drop-zone strong { margin-top: 12px; font-size: 15px; }
 .drop-zone span { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .import-preview { display: grid; gap: 16px; }
-.summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .summary-card { display: flex; flex-direction: column; padding: 18px 20px; border: 1px solid var(--hairline); border-radius: 14px; background: #fff; }
 .summary-card strong { font-size: 26px; letter-spacing: -.4px; }
 .summary-card span { margin-top: 2px; color: var(--muted); font-size: 12px; }
@@ -224,6 +225,10 @@ select { min-width: 170px; }
 .source-list { display: flex; flex-direction: column; }
 .source-row { display: grid; grid-template-columns: 110px minmax(0,1fr) 30px auto; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--divider); font-size: 13px; }
 .source-row:last-child { border-bottom: 0; }.source-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.source-target a { white-space: nowrap; }.source-error { grid-column: 2 / -1; color: #b42318; font-size: 12px; }
+.field-error { display: block; margin-top: 6px; color: #b42318; font-size: 12px; font-weight: 500; }
+.preview-selection { width: 42px; text-align: center !important; }
+.preview-selection input { width: 16px; height: 16px; accent-color: var(--blue); cursor: pointer; }
+.preview-selection input:disabled { cursor: not-allowed; opacity: .45; }
 .source-edit-button { margin: 0; }
 .source-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 9px; }
 .source-editor input { width: 100%; min-width: 0; padding: 8px 10px; font-size: 13px; }

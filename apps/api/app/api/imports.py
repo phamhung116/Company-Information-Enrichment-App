@@ -5,7 +5,7 @@ from fastapi import APIRouter, File, Response, UploadFile, status
 
 from app.api.dependencies import CurrentUser, DatabaseSession
 from app.api.errors import AppProblem, documented_errors
-from app.imports.schemas import ImportPreviewResponse
+from app.imports.schemas import ImportConfirmRequest, ImportPreviewResponse
 from app.imports.service import (
     cancel_import,
     confirm_import,
@@ -22,7 +22,10 @@ async def _read_bounded(upload: UploadFile) -> bytes:
     content = await upload.read(limit + 1)
     if len(content) > limit:
         raise AppProblem(
-            400, "CSV_TOO_LARGE", "Invalid CSV", "The CSV exceeds the configured size limit."
+            400,
+            "CSV_TOO_LARGE",
+            "File CSV không hợp lệ",
+            "File CSV vượt quá giới hạn dung lượng cho phép.",
         )
     return content
 
@@ -66,9 +69,16 @@ async def import_report(
     responses=documented_errors(401, 404, 409, 422, 500, 503),
 )
 async def confirm_csv(
-    import_id: uuid.UUID, current_user: CurrentUser, session: DatabaseSession
+    import_id: uuid.UUID,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+    payload: ImportConfirmRequest,
 ) -> ImportPreviewResponse:
-    await confirm_import(session, import_id)
+    await confirm_import(
+        session,
+        import_id,
+        selected_row_numbers=payload.selected_row_numbers,
+    )
     await session.commit()
     return await get_import_report(session, import_id)
 

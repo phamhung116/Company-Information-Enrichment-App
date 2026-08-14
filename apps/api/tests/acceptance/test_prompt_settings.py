@@ -55,7 +55,7 @@ async def test_prompt_requires_authentication_and_non_blank_content(
 
     await authenticated_client.post(
         "/api/v1/auth/login",
-        json={"email": "sales@example.com", "password": "password123"},
+        json={"email": "sales@hilab.asia", "password": "password123"},
     )
     invalid = await authenticated_client.put(
         "/api/v1/settings/opportunity-prompt",
