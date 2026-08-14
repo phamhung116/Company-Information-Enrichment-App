@@ -185,7 +185,25 @@ class AnalysisRequest:
     prompt_snapshot: str
     prompt_version: int
     source_snapshots: list[dict[str, Any]] = field(default_factory=list)
+    validation_feedback: list[dict[str, str]] = field(default_factory=list)
     deadline: datetime | None = None
+
+
+class AiProviderRequestError(RuntimeError):
+    """Sanitized provider failure with retry metadata for the AI orchestrator."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retryable: bool = False,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
+        self.retry_after_seconds = retry_after_seconds
 
 
 # ---------------------------------------------------------------------------

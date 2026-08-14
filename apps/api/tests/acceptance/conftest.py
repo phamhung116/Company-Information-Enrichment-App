@@ -30,7 +30,7 @@ async def client():
 async def authenticated_client(client: AsyncClient) -> AsyncClient:
     response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "sales@example.com", "password": "password123"},
+        json={"email": "sales@hilab.asia", "password": "password123"},
     )
     assert response.status_code == 201
     return client

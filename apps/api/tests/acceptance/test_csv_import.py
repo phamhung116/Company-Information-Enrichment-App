@@ -27,7 +27,10 @@ async def test_preview_confirm_and_additional_field_round_trip(
     assert report["duplicateCount"] == 1
     assert report["importedCount"] == 0
 
-    confirmed = await authenticated_client.post(f"/api/v1/imports/{report['id']}/confirm")
+    confirmed = await authenticated_client.post(
+        f"/api/v1/imports/{report['id']}/confirm",
+        json={"selectedRowNumbers": [4]},
+    )
     assert confirmed.status_code == 200
     assert confirmed.json()["importedCount"] == 1
 
@@ -55,6 +58,60 @@ async def test_cancelled_preview_creates_no_company(authenticated_client: AsyncC
     cancelled = await authenticated_client.post(f"/api/v1/imports/{import_id}/cancel")
     assert cancelled.status_code == 204
     assert (
-        await authenticated_client.post(f"/api/v1/imports/{import_id}/confirm")
+        await authenticated_client.post(
+            f"/api/v1/imports/{import_id}/confirm",
+            json={"selectedRowNumbers": [2]},
+        )
     ).status_code == 409
     assert (await authenticated_client.get("/api/v1/companies")).json()["totalItems"] == 0
+
+
+async def test_confirm_imports_only_selected_valid_rows(
+    authenticated_client: AsyncClient,
+) -> None:
+    preview = await authenticated_client.post(
+        "/api/v1/imports/preview",
+        files={
+            "file": (
+                "companies.csv",
+                "name,website,linkedin\r\nAlpha,,\r\nBeta,,\r\n,https://invalid.example,\r\n",
+                "text/csv",
+            )
+        },
+    )
+    assert preview.status_code == 201
+    report = preview.json()
+
+    confirmed = await authenticated_client.post(
+        f"/api/v1/imports/{report['id']}/confirm",
+        json={"selectedRowNumbers": [3]},
+    )
+
+    assert confirmed.status_code == 200
+    assert confirmed.json()["importedCount"] == 1
+    companies = (await authenticated_client.get("/api/v1/companies?pageSize=100")).json()
+    assert [item["canonicalFields"]["name"] for item in companies["items"]] == ["Beta"]
+
+
+async def test_confirm_rejects_invalid_or_duplicate_row_selection(
+    authenticated_client: AsyncClient,
+) -> None:
+    preview = await authenticated_client.post(
+        "/api/v1/imports/preview",
+        files={
+            "file": (
+                "companies.csv",
+                "name,website,linkedin\r\nAlpha,,\r\n,https://invalid.example,\r\n",
+                "text/csv",
+            )
+        },
+    )
+    import_id = preview.json()["id"]
+
+    rejected = await authenticated_client.post(
+        f"/api/v1/imports/{import_id}/confirm",
+        json={"selectedRowNumbers": [3]},
+    )
+
+    assert rejected.status_code == 422
+    assert rejected.json()["code"] == "IMPORT_ROWS_NOT_SELECTABLE"

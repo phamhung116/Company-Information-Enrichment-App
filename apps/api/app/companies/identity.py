@@ -1,3 +1,4 @@
+import ipaddress
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -24,24 +25,77 @@ def normalize_company_name(value: str) -> str:
 
 
 def _parse_http_url(value: str, *, field_name: str):
-    parsed = urlsplit(value.strip())
+    cleaned = value.strip()
+    parsed = urlsplit(cleaned)
     if parsed.scheme.casefold() not in {"http", "https"} or not parsed.hostname:
         raise AppProblem(
             422,
             "INVALID_URL",
-            "Validation error",
-            f"{field_name} must be an absolute HTTP or HTTPS URL.",
-            {"errors": [{"path": field_name, "message": "Invalid absolute HTTP(S) URL"}]},
+            "Dữ liệu không hợp lệ",
+            f"{field_name} phải là URL HTTP hoặc HTTPS đầy đủ.",
+            {"errors": [{"path": field_name, "message": "URL HTTP(S) đầy đủ không hợp lệ"}]},
         )
     if parsed.username or parsed.password:
         raise AppProblem(
             422,
             "INVALID_URL",
-            "Validation error",
-            f"{field_name} must not contain credentials.",
-            {"errors": [{"path": field_name, "message": "URL credentials are not allowed"}]},
+            "Dữ liệu không hợp lệ",
+            f"{field_name} không được chứa tài khoản hoặc mật khẩu.",
+            {"errors": [{"path": field_name, "message": "URL không được chứa credentials"}]},
         )
+    if any(character.isspace() for character in cleaned):
+        raise AppProblem(
+            422,
+            "INVALID_URL",
+            "Dữ liệu không hợp lệ",
+            f"{field_name} không được chứa khoảng trắng.",
+            {"errors": [{"path": field_name, "message": "URL chứa khoảng trắng"}]},
+        )
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise AppProblem(
+            422,
+            "INVALID_URL",
+            "Dữ liệu không hợp lệ",
+            f"{field_name} chứa cổng mạng không hợp lệ.",
+            {"errors": [{"path": field_name, "message": "Cổng mạng không hợp lệ"}]},
+        ) from exc
+    _validate_public_hostname(parsed.hostname, field_name=field_name)
     return parsed
+
+
+def _validate_public_hostname(hostname: str, *, field_name: str) -> None:
+    try:
+        host = hostname.encode("idna").decode("ascii").casefold().rstrip(".")
+    except UnicodeError as exc:
+        raise _invalid_hostname(field_name) from exc
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        if re.fullmatch(r"[0-9.]+", host) or len(labels) < 2 or any(
+            not label
+            or len(label) > 63
+            or label.startswith("-")
+            or label.endswith("-")
+            or re.fullmatch(r"[a-z0-9-]+", label) is None
+            for label in labels
+        ):
+            raise _invalid_hostname(field_name) from None
+    else:
+        if not address.is_global:
+            raise _invalid_hostname(field_name)
+
+
+def _invalid_hostname(field_name: str) -> AppProblem:
+    return AppProblem(
+        422,
+        "INVALID_URL_HOST",
+        "Dữ liệu không hợp lệ",
+        f"{field_name} phải sử dụng hostname công khai hợp lệ.",
+        {"errors": [{"path": field_name, "message": "Hostname công khai không hợp lệ"}]},
+    )
 
 
 def normalize_website_domain(value: str | None) -> str | None:
@@ -57,25 +111,32 @@ def normalize_linkedin_url(value: str | None) -> str | None:
         return None
     parsed = _parse_http_url(value, field_name="linkedin")
     host = parsed.hostname.encode("idna").decode("ascii").casefold().rstrip(".")
-    host = host.removeprefix("www.")
-    if host != "linkedin.com":
+    if host not in {"linkedin.com", "www.linkedin.com"}:
         raise AppProblem(
             422,
             "INVALID_LINKEDIN_URL",
-            "Validation error",
-            "linkedin must use the linkedin.com host.",
-            {"errors": [{"path": "linkedin", "message": "Expected a linkedin.com URL"}]},
+            "Dữ liệu không hợp lệ",
+            "LinkedIn phải sử dụng host linkedin.com hoặc www.linkedin.com.",
+            {
+                "errors": [
+                    {
+                        "path": "linkedin",
+                        "message": "Cần URL thuộc linkedin.com hoặc www.linkedin.com",
+                    }
+                ]
+            },
         )
-    path = "/" + "/".join(segment for segment in parsed.path.split("/") if segment)
-    if not path.casefold().startswith("/company/"):
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    if len(segments) < 2 or segments[0].casefold() != "company" or not segments[1].strip():
         raise AppProblem(
             422,
             "INVALID_LINKEDIN_URL",
-            "Validation error",
-            "linkedin must be a LinkedIn company URL.",
-            {"errors": [{"path": "linkedin", "message": "Expected /company/{slug}"}]},
+            "Dữ liệu không hợp lệ",
+            "LinkedIn phải là URL trang công ty có dạng /company/{slug}.",
+            {"errors": [{"path": "linkedin", "message": "Cần đường dẫn /company/{slug}"}]},
         )
-    return urlunsplit(("https", host, path.casefold(), "", ""))
+    path = f"/company/{segments[1].casefold()}"
+    return urlunsplit(("https", "linkedin.com", path, "", ""))
 
 
 async def find_duplicate(

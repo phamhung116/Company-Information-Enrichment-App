@@ -16,7 +16,7 @@ Code reality note: some task IDs in `tasks.md` have already been implemented in 
 | AC-004 | 401 Problem/auth dependency | T009, T021–T023 | T019 `test_invalid_credentials_and_protected_routes` | Complete |
 | AC-005 | CompanySummary/list contract | T024 | T019 `test_company_list_fields_and_states` | Complete |
 | AC-006 | CompanyCreate/422 mapping | T009, T030, T057 | T057 `test_blank_company_name_422` | Complete |
-| AC-007 | create/duplicate/job contract | T030, T039 | T025 `test_manual_create_auto_queues` | Complete |
+| AC-007 | create/duplicate/job contract and URL-shape rules | T030, T039 | T025 `test_manual_create_auto_queues`; `test_company_identity_normalization`; frontend `CreateCompanyPage URL validation` | Complete |
 | AC-008 | job state model/completion | T035, T040 | T025 `test_async_initial_job_completion_policy` | Complete |
 | AC-009 | source-attempt state model | T035, T040 | T025 `test_source_attempt_transitions_and_terms` | Complete |
 | AC-010 | immutable snapshots/provenance | T034–T035 | T025/T028 `test_partial_source_failure_preserves_success` | Complete |
@@ -24,12 +24,12 @@ Code reality note: some task IDs in `tasks.md` have already been implemented in 
 | AC-012 | Website adapter contract | T031, T034–T035 | T025 `test_website_supported_data` | Complete |
 | AC-013 | LinkedIn adapter/throttle | T018, T032, T035 | T029 `test_linkedin_normalizes_and_throttles` | Complete |
 | AC-014 | careers/news adapters | T033–T035 | T025 `test_best_effort_signals` | Complete |
-| AC-015 | Prompt-driven grounded AI schema/mapping and concise synthesis | T036 | T027 `test_gemini_adapter_requests_structured_json`, `test_prompt_driven_provider_values_round_trip_without_substitution`, `test_unknown_ai_budget_is_valid_when_evidence_is_absent`, `test_source_snapshots_include_sanitized_raw_evidence_and_stable_reference` | Complete |
+| AC-015 | Prompt-driven grounded AI schema/mapping, bounded provider payload, concrete multi-source reasons, Vietnamese narrative, and concise synthesis | T036 | T027 `test_gemini_adapter_requests_structured_json`, `test_source_snapshots_bound_analysis_payload_without_mutating_audit_data`, `test_prompt_driven_provider_values_round_trip_without_substitution`, `test_unknown_ai_budget_is_valid_when_evidence_is_absent`, `test_runtime_loader_includes_reference_routing_and_skill_content` | Complete |
 | AC-016 | schema/evidence-reference gate and automatic attempts | T036 | T027 `test_ai_output_may_only_cite_references_supplied_to_that_attempt`, `test_invalid_ai_output_retries_never_promotes` | Complete |
 | AC-017 | CompanyDetail partial shape and field-evidence disclosure | T040, T050 | T048 `test_partial_company_detail_shape`, frontend `shows traceable AI evidence on click without changing the prototype section order` | Complete |
 | AC-018 | CSV parser + 400/422 | T043–T044, T057 | T041/T057 `test_bad_csv_or_headers_rejected` | Complete |
-| AC-019 | persisted mixed preview | T043–T044 | T041 `test_mixed_preview_classification` | Complete |
-| AC-020 | transactional confirm | T045–T046 | T041 `test_confirm_imports_only_valid_rows` | Complete |
+| AC-019 | persisted mixed preview, shared URL validation, Vietnamese row reasons | T043–T044 | T041 `test_mixed_preview_classification`; `test_invalid_urls_are_reported_per_row_in_vietnamese`; `test_regional_linkedin_company_url_is_invalid_for_csv` | Complete |
+| AC-020 | transactional selected-row confirm | T045–T046 | T041 `test_confirm_imports_only_selected_valid_rows`, `test_confirm_rejects_invalid_or_duplicate_row_selection`; frontend `selects valid rows by default and imports only rows kept selected` | Complete |
 | AC-021 | ordered duplicate detection | T012, T044–T045 | T041 `test_import_duplicate_priority_and_skip` | Complete |
 | AC-022 | PENDING import trigger | T045, T047 | T041/T047 `test_imported_companies_remain_pending` | Complete |
 | AC-023 | additional-field contract/JSONB/API | T043, T045, T050 | T042/T049 `test_known_additional_round_trip` | Complete |

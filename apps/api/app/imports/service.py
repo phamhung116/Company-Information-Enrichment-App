@@ -61,15 +61,24 @@ FIELD_TO_COLUMN = {
 }
 
 
+def _existing_duplicate_message(matched_by: str) -> str:
+    labels = {
+        "websiteDomain": "tên miền website",
+        "linkedinUrl": "URL LinkedIn",
+        "companyName": "tên công ty",
+    }
+    return f"Trùng với công ty đã tồn tại theo {labels.get(matched_by, matched_by)} đã chuẩn hóa."
+
+
 def _duplicate_in_preview(row: ParsedRow, seen: dict[str, dict[str, int]]) -> str | None:
     checks = (
-        ("website", row.normalized_website_domain, "website domain"),
-        ("linkedin", row.normalized_linkedin_url, "LinkedIn URL"),
-        ("name", row.normalized_name, "company name"),
+        ("website", row.normalized_website_domain, "tên miền website"),
+        ("linkedin", row.normalized_linkedin_url, "URL LinkedIn"),
+        ("name", row.normalized_name, "tên công ty"),
     )
     for kind, value, label in checks:
         if value and value in seen[kind]:
-            return f"Duplicates preview row {seen[kind][value]} by normalized {label}."
+            return f"Trùng với dòng {seen[kind][value]} theo {label} đã chuẩn hóa."
     return None
 
 
@@ -110,7 +119,7 @@ async def create_preview(
             if duplicate:
                 parsed_row.classification = ImportRowClassification.DUPLICATE
                 parsed_row.reason_code = "DUPLICATE_COMPANY"
-                parsed_row.reason_detail = f"Matches an existing company by {duplicate.matched_by}."
+                parsed_row.reason_detail = _existing_duplicate_message(duplicate.matched_by)
                 existing_company_id = duplicate.company_id
             elif in_file_reason:
                 parsed_row.classification = ImportRowClassification.DUPLICATE
@@ -184,15 +193,23 @@ def _add_import_relationships(session: AsyncSession, company: Company, row: Impo
         session.add(Signal(company_id=company.id, signal_type="IMPORTED", content=signal_line))
 
 
-async def confirm_import(session: AsyncSession, import_id: uuid.UUID) -> Import:
+async def confirm_import(
+    session: AsyncSession,
+    import_id: uuid.UUID,
+    *,
+    selected_row_numbers: list[int],
+) -> Import:
     import_record = await session.scalar(
         select(Import).where(Import.id == import_id).with_for_update()
     )
     if import_record is None:
-        raise AppProblem(404, "IMPORT_NOT_FOUND", "Not found", "Import not found.")
+        raise AppProblem(404, "IMPORT_NOT_FOUND", "Không tìm thấy", "Không tìm thấy lần import.")
     if import_record.status != ImportStatus.PREVIEWED:
         raise AppProblem(
-            409, "IMPORT_NOT_PREVIEWED", "Conflict", "Only a previewed import can be confirmed."
+            409,
+            "IMPORT_NOT_PREVIEWED",
+            "Xung đột trạng thái",
+            "Chỉ có thể xác nhận một lần import đang ở trạng thái xem trước.",
         )
 
     rows = (
@@ -203,8 +220,35 @@ async def confirm_import(session: AsyncSession, import_id: uuid.UUID) -> Import:
             .with_for_update()
         )
     ).all()
+    selected = set(selected_row_numbers)
+    valid_row_numbers = {
+        row.row_number
+        for row in rows
+        if row.classification == ImportRowClassification.VALID
+    }
+    unavailable = sorted(selected - valid_row_numbers)
+    if unavailable:
+        raise AppProblem(
+            422,
+            "IMPORT_ROWS_NOT_SELECTABLE",
+            "Dòng import không hợp lệ",
+            "Chỉ được chọn các dòng đang có trạng thái hợp lệ.",
+            {
+                "errors": [
+                    {
+                        "path": "selectedRowNumbers",
+                        "message": (
+                            "Không thể chọn các dòng: "
+                            f"{', '.join(map(str, unavailable))}."
+                        ),
+                    }
+                ]
+            },
+        )
     for row in rows:
         if row.classification != ImportRowClassification.VALID:
+            continue
+        if row.row_number not in selected:
             continue
         canonical = row.canonical_values
         normalized_name = canonical["name"].strip()
@@ -226,7 +270,7 @@ async def confirm_import(session: AsyncSession, import_id: uuid.UUID) -> Import:
         if duplicate:
             row.classification = ImportRowClassification.DUPLICATE
             row.reason_code = "DUPLICATE_AT_CONFIRMATION"
-            row.reason_detail = f"Matches an existing company by {duplicate.matched_by}."
+            row.reason_detail = _existing_duplicate_message(duplicate.matched_by)
             row.existing_company_id = duplicate.company_id
             continue
 
@@ -277,7 +321,7 @@ async def confirm_import(session: AsyncSession, import_id: uuid.UUID) -> Import:
             row.created_company_id = None
             row.classification = ImportRowClassification.DUPLICATE
             row.reason_code = "DUPLICATE_AT_CONFIRMATION"
-            row.reason_detail = f"Matches an existing company by {duplicate.matched_by}."
+            row.reason_detail = _existing_duplicate_message(duplicate.matched_by)
             row.existing_company_id = duplicate.company_id
 
     import_record.status = ImportStatus.CONFIRMED
@@ -291,10 +335,13 @@ async def cancel_import(session: AsyncSession, import_id: uuid.UUID) -> None:
         select(Import).where(Import.id == import_id).with_for_update()
     )
     if import_record is None:
-        raise AppProblem(404, "IMPORT_NOT_FOUND", "Not found", "Import not found.")
+        raise AppProblem(404, "IMPORT_NOT_FOUND", "Không tìm thấy", "Không tìm thấy lần import.")
     if import_record.status != ImportStatus.PREVIEWED:
         raise AppProblem(
-            409, "IMPORT_NOT_PREVIEWED", "Conflict", "Only a previewed import can be cancelled."
+            409,
+            "IMPORT_NOT_PREVIEWED",
+            "Xung đột trạng thái",
+            "Chỉ có thể hủy một lần import đang ở trạng thái xem trước.",
         )
     import_record.status = ImportStatus.CANCELLED
     await session.flush()
@@ -303,7 +350,7 @@ async def cancel_import(session: AsyncSession, import_id: uuid.UUID) -> None:
 async def get_import_report(session: AsyncSession, import_id: uuid.UUID) -> ImportPreviewResponse:
     import_record = await session.get(Import, import_id)
     if import_record is None:
-        raise AppProblem(404, "IMPORT_NOT_FOUND", "Not found", "Import not found.")
+        raise AppProblem(404, "IMPORT_NOT_FOUND", "Không tìm thấy", "Không tìm thấy lần import.")
     rows = (
         await session.scalars(
             select(ImportRow).where(ImportRow.import_id == import_id).order_by(ImportRow.row_number)

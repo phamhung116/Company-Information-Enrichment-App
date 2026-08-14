@@ -61,8 +61,7 @@ describe('CompanyDetailPage', () => {
     expect(screen.getByText('Quy mô và nhu cầu kỹ thuật phù hợp với prompt.')).toBeInTheDocument()
     const evidenceDetails = evidenceControl.closest('details')
     expect(evidenceDetails).not.toBeNull()
-    expect(within(evidenceDetails!).getByText('Website')).toBeInTheDocument()
-    expect(within(evidenceDetails!).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(evidenceDetails!).getByRole('link', { name: 'Website' })).toHaveAttribute('href', 'https://acme.example')
   })
 
   it('shows real queued progress immediately instead of the enrich button', async () => {
@@ -80,6 +79,23 @@ describe('CompanyDetailPage', () => {
     expect(screen.queryByRole('button', { name: 'Enrich ngay' })).not.toBeInTheDocument()
     const websiteStep = screen.getByText('Đọc website công ty').closest('.enrichment-step')
     expect(websiteStep).toHaveClass('active')
+  })
+
+  it('shows automatic AI correction as active until the whole job is terminal', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue({
+      ...enrichedCompanyFixture(),
+      enrichmentStatus: 'ENRICHING',
+      enrichmentProgress: {
+        jobId: 'job-1', jobType: 'INITIAL', jobStatus: 'ENRICHING', parentJobId: null,
+        analysisStatus: 'FAILED', analysisTrigger: 'INITIAL',
+      },
+    })
+
+    render(<CompanyDetailPage companyId="company-1" />)
+
+    const description = await screen.findByText('lần thử vừa rồi chưa thành công, hệ thống đang tự động thử lại')
+    expect(description.closest('.enrichment-step')).toHaveClass('active')
+    expect(description.closest('.enrichment-step')).not.toHaveClass('failed')
   })
 
   it('edits a crawled field with explicit apply and cancel controls', async () => {
@@ -140,6 +156,35 @@ describe('CompanyDetailPage', () => {
     }))
     fireEvent.click(screen.getByRole('button', { name: 'Retry enrich' }))
     await waitFor(() => expect(retry).toHaveBeenCalledWith('job-1', ['CAREERS']))
+  })
+
+  it('explains a missing source page in Vietnamese', async () => {
+    vi.spyOn(api, 'company').mockResolvedValue({
+      ...enrichedCompanyFixture(),
+      sources: [{
+        id: 'source-404', source: 'WEBSITE', addressOrIdentifier: 'https://acme.example',
+        status: 'FAILED', attemptNumber: 1, usage: 'COLLECTED', owningJobId: 'job-1',
+        failureCode: 'SOURCE_INVALID_INPUT', failureReason: 'HTTP 404 client error.',
+        observedAt: '2026-08-12T00:00:00Z',
+      }],
+    })
+
+    render(<CompanyDetailPage companyId="company-1" />)
+
+    expect(await screen.findByText('Trang không tồn tại hoặc đã bị gỡ (HTTP 404).')).toBeInTheDocument()
+  })
+
+  it('does not expose internal current-company evidence references', async () => {
+    const fixture = enrichedCompanyFixture()
+    fixture.opportunityAssessment!.fieldEvidence[0].evidenceRefs = [
+      'company-current:19c39273-c306-4cb6-9d6c-a5c113734e8d:2026-08-14T03:27:34+00:00',
+    ]
+    vi.spyOn(api, 'company').mockResolvedValue(fixture)
+
+    render(<CompanyDetailPage companyId="company-1" />)
+    fireEvent.click(await screen.findByLabelText('Kiểm chứng Fit score'))
+
+    expect(screen.queryByText(/company-current:/)).not.toBeInTheDocument()
   })
 })
 

@@ -35,8 +35,8 @@ project constitution, prototype flows, and reference CSV in that priority order.
   lại? → A: Chỉ chạy lại các nguồn FAILED; chạy lại AI nếu retry bổ sung hoặc thay đổi dữ liệu nguồn.
 - Q: Nếu prompt được thay đổi trong khi một enrichment đang chạy nhưng chưa đến bước AI, job đó phải
   dùng phiên bản prompt nào? → A: Dùng phiên bản prompt tại thời điểm enrichment bắt đầu.
-- Q: Ai được phép tự đăng ký tài khoản vào công cụ nội bộ này? → A: Bất kỳ địa chỉ email hợp lệ nào
-  cũng được đăng ký; không yêu cầu domain nội bộ, mã mời hoặc phê duyệt trước.
+- Q: Ai được phép tự đăng ký hoặc đăng nhập vào công cụ nội bộ này? → A: Chỉ địa chỉ email thuộc
+  đúng miền nội bộ `@hilab.asia`; không yêu cầu mã mời hoặc phê duyệt trước.
 
 ### Session 2026-08-10 — Post-Analysis Decisions
 
@@ -103,13 +103,14 @@ containing summary fields and enrichment states without using any enrichment sou
 
 **Acceptance Scenarios**:
 
-1. **AC-001 / FR-001** — **Given** an unregistered, syntactically valid email from any domain and a
+1. **AC-001 / FR-001** — **Given** an unregistered, syntactically valid `@hilab.asia` email and a
    password satisfying documented validation, **When** the user registers without an invitation or
    prior approval, **Then** an account is created and the response follows the documented success
    contract.
-2. **AC-002 / FR-001, FR-003** — **Given** missing, malformed, or otherwise invalid registration
-   input, or an email already registered, **When** registration is attempted, **Then** no account is
-   created and a documented validation or conflict error identifies the reason.
+2. **AC-002 / FR-001, FR-003** — **Given** missing, malformed, non-`@hilab.asia`, or otherwise invalid
+   authentication input, or an email already registered, **When** registration or login is attempted,
+   **Then** no account/session is created and a documented validation or conflict error identifies
+   the reason.
 3. **AC-003 / FR-002** — **Given** a registered account, **When** correct credentials are submitted,
    **Then** an authenticated session is established; when logout is requested, that session can no
    longer access protected operations.
@@ -150,7 +151,11 @@ work is active, and inspect the final or partial company record.
 2. **AC-007 / FR-005, FR-006** — **Given** a non-empty company name with optional website and
    LinkedIn values, **When** the record is accepted, **Then** the company is persisted and the
    initiating operation returns an identifier and initial enrichment status without waiting for
-   enrichment completion.
+   enrichment completion. Before submission, a supplied website must be a complete HTTP(S) URL on
+   a syntactically valid public hostname, while a supplied LinkedIn value must use `linkedin.com` or
+   `www.linkedin.com` and contain `/company/{slug}`; regional subdomains are invalid. Runtime
+   unavailability, including HTTP 404,
+   is reported as a source failure during asynchronous enrichment rather than pre-submit validation.
 3. **AC-008 / FR-006, FR-011, FR-031** — **Given** an accepted company whose enrichment work is
    running, **When** status is queried, **Then** the response distinguishes PENDING, ENRICHING, DONE,
    and FAILED; a run with at least one COMPLETED data source and valid opportunity analysis becomes
@@ -188,9 +193,13 @@ work is active, and inspect the final or partial company record.
     contains a fit score from 0 through 100, a required unique `opportunityTypes` array that may be
     empty and, if non-empty, contains only approved values, a HIGH/MEDIUM/LOW/UNKNOWN budget signal,
     and a call brief. Each populated field has a verification status, confidence, reason, and only
-    references evidence supplied to the analysis; background content is synthesized rather than
+    references evidence supplied to the analysis. Each supported reason identifies concrete facts,
+    explains how they support the conclusion, qualifies material uncertainty, and cites multiple
+    relevant independent source snapshots when available; background content is synthesized rather than
     copied, `background.summary` is no longer than 500 characters, and an empty opportunity array or
-    UNKNOWN budget signal is valid and does not trigger retry.
+    UNKNOWN budget signal is valid and does not trigger retry. Every human-readable generated value
+    is written in Vietnamese; JSON keys, identifiers, evidence references, enum tokens, proper names,
+    and technical terms remain unchanged when required for correctness.
 11. **AC-016 / FR-018, FR-020** — **Given** AI output that is not valid JSON, violates its declared
     structure, has an out-of-range fit score, contains duplicate or unsupported opportunity types, or
     contains another unsupported required value or an evidence reference absent from the analysis
@@ -265,10 +274,13 @@ the complete preview, confirm the import, and verify that only valid rows create
 2. **AC-019 / FR-007, FR-008** — **Given** a parseable CSV containing valid, invalid, and duplicate
    rows, **When** validation finishes, **Then** the preview contains every parseable row, labels each
    row VALID, INVALID, or DUPLICATE, and gives the row number and reason for every INVALID or
-   DUPLICATE result; no company has been created.
+   DUPLICATE result in Vietnamese; invalid website and LinkedIn values follow the same syntax rules
+   as manual creation; no company has been created.
 3. **AC-020 / FR-007, FR-008, FR-010** — **Given** a preview containing at least one valid row,
-   **When** the authenticated user confirms the import, **Then** only VALID rows create companies,
-   their supported supplied fields are preserved, and INVALID and DUPLICATE rows create nothing.
+   **When** the authenticated user selects and confirms preview rows, **Then** VALID rows are selected
+   by default, INVALID and DUPLICATE rows cannot be selected, only selected VALID rows create
+   companies, their supported supplied fields are preserved, and every unselected, INVALID, or
+   DUPLICATE row creates nothing.
 4. **AC-043 / FR-010, FR-019, FR-025** — **Given** imported `budgetSignal` values, **When** rows are
    confirmed and later retrieved, **Then** HIGH, MEDIUM, LOW, and UNKNOWN are stored and returned with
    imported origin/provenance. AI output also accepts UNKNOWN when evidence is insufficient, records
@@ -411,8 +423,8 @@ the default, and confirm an already stored assessment is unchanged.
 
 ### Edge Cases
 
-- Registration or login input is missing, malformed, uses an already registered email, or uses
-  invalid credentials.
+- Registration or login input is missing, malformed, does not use the exact `@hilab.asia` domain,
+  uses an already registered email, or uses invalid credentials.
 - An unauthenticated or logged-out caller requests protected company, enrichment, contact, import, or
   prompt data.
 - A manual company name is blank; a website or LinkedIn value is malformed; or the record contains a
@@ -469,9 +481,9 @@ company seeds into traceable company intelligence and a structured assessment of
 
 ### Functional Requirements
 
-- **FR-001**: The system MUST allow account registration using any syntactically valid, unregistered
-  email address and a password that passes documented input validation. Registration MUST NOT require
-  an internal email domain, invitation code, or prior account approval.
+- **FR-001**: The system MUST allow account registration and login only with a syntactically valid
+  email address using the exact `@hilab.asia` domain and a password that passes documented input
+  validation. Registration MUST NOT require an invitation code or prior account approval.
 - **FR-002**: The system MUST allow registered users to sign in with email and password, maintain a
   basic authenticated session, and sign out. OAuth is not required.
 - **FR-003**: The system MUST restrict company, import, enrichment, contact, and prompt operations to
@@ -479,14 +491,19 @@ company seeds into traceable company intelligence and a structured assessment of
 - **FR-004**: The system MUST return a company list containing name, website when present, industry
   when present, employee count when present, overall enrichment status, and fit score when present.
 - **FR-005**: The system MUST allow manual company creation with a required non-empty name and optional
-  website and LinkedIn values.
+  website and LinkedIn values. A supplied website MUST be a complete HTTP(S) URL with a syntactically
+  valid public hostname and no embedded credentials. A supplied LinkedIn URL MUST use `linkedin.com`
+  or `www.linkedin.com` and contain `/company/{slug}`; regional subdomains MUST be rejected. These
+  pre-submit rules validate URL shape;
+  page existence and access are determined asynchronously by the applicable source adapter.
 - **FR-006**: An accepted manual company MUST initiate asynchronous enrichment automatically and MUST
   return control with a company identifier and queryable status before enrichment completes.
 - **FR-007**: The system MUST accept CSV uploads whose minimum headers are `name`, `website`, and
   `linkedin`, validate the file, and return a preview before creating any company. The preview MUST
   include every parseable row and classify it as VALID, INVALID, or DUPLICATE.
 - **FR-008**: The system MUST report the source row number and reason for every INVALID or DUPLICATE
-  preview row. The RFP does not state whether any row value other than name is mandatory.
+  preview row in Vietnamese. Website and LinkedIn cells MUST use the same URL-shape validation as
+  manual creation. The RFP does not state whether any row value other than name is mandatory.
 - **FR-009**: Within the shared workspace, the system MUST detect duplicates in this priority order:
   normalized website, normalized LinkedIn URL when no website matches, then normalized name when
   neither URL matches. Comparison MUST trim surrounding whitespace and compare case-insensitively;
@@ -495,9 +512,11 @@ company seeds into traceable company intelligence and a structured assessment of
   rows MUST be skipped and reported, including duplicates of existing records and later repetitions
   of an earlier accepted row in the same file. Duplicate input MUST NOT merge or overwrite data.
 - **FR-010**: The system MUST create no imported companies until an authenticated user confirms a
-  completed preview. Confirmation MUST create only rows classified VALID and MUST preserve their
-  supported supplied fields. INVALID and DUPLICATE rows MUST remain reported and MUST NOT create
-  companies. If the user does not confirm or cancels, no row from the preview is created. Successfully
+  completed preview. Every VALID row MUST be selected by default, while INVALID and DUPLICATE rows
+  MUST be unselected and non-selectable. The user MAY deselect any VALID row before confirmation.
+  Confirmation MUST create only selected rows classified VALID and MUST preserve their supported
+  supplied fields. Unselected, INVALID, and DUPLICATE rows MUST NOT create companies. If the user
+  does not confirm or cancels, no row from the preview is created. Successfully
   imported companies MUST remain PENDING until an authenticated user explicitly requests enrichment.
 - **FR-011**: The system MUST expose queryable overall enrichment state and per-source state. Source
   state MUST distinguish WAITING, CRAWLING, COMPLETED, FAILED, and SKIPPED; an overall record MUST support
@@ -565,16 +584,22 @@ company seeds into traceable company intelligence and a structured assessment of
   insufficient and MUST NOT trigger retry. Origin plus provenance MUST distinguish imported from
   AI-generated values. Every populated AI output field MUST include a reason, confidence, evidence
   status, and references limited to evidence supplied to that analysis; UNKNOWN evidence has no
-  references and zero confidence. AI-generated background values MUST
+  references and zero confidence. A supported reason MUST identify concrete facts, explain their
+  relationship to the conclusion, qualify material uncertainty, and cite multiple relevant
+  independent evidence snapshots when available without citation padding. AI-generated background values MUST
   distill supported evidence rather than copy long source content; `background.summary` MUST NOT
   exceed 500 characters, and unsupported optional values MUST remain null rather than be fabricated.
+  Every human-readable generated value MUST be Vietnamese even when the source evidence or editable
+  business prompt is in another language. JSON keys, identifiers, evidence references, and enum
+  tokens MUST remain contract-compatible; proper names and technical terms MAY remain untranslated.
 - **FR-020**: Malformed or schema-invalid AI output MUST NOT be saved as valid enrichment data and
   MUST be recorded as a distinct immutable AI attempt failure without deleting successful source
   results or replacing a previously valid assessment.
 - **FR-021**: Company detail MUST make every approved company-data field available and MUST
   distinguish unavailable fields from fields with values. For AI-generated fields with saved field
   evidence, the user MUST be able to open the verification status, confidence, reason, and cited
-  source links without changing the approved Company Detail section order.
+  source links without changing the approved Company Detail section order. Internal evidence
+  identifiers such as `company-current:{id}:{timestamp}` MUST NOT be rendered to the user.
 - **FR-022**: Company detail MUST include source outcomes, recent signals, and contacts associated
   with the company. The Company Detail UI MUST render each signal as a compact card containing its
   type and observation date, summary, and source URL when available, while preserving an empty state

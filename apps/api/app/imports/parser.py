@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -15,7 +16,6 @@ from app.infrastructure.settings import get_settings
 from app.models.enums import BudgetSignal, ImportRowClassification
 
 REQUIRED_HEADERS = {"name", "website", "linkedin"}
-HEADER_ALIASES = {"apolloLists;": "apolloLists"}
 
 CANONICAL_HEADERS = {
     "name",
@@ -76,6 +76,49 @@ DATETIME_FIELDS = {"enrichedAt"}
 BOOLEAN_FIELDS = {"manuallyEdited"}
 
 
+def _header_key(value: str) -> str:
+    """Return a case- and separator-insensitive key for known CSV headers."""
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+_CANONICAL_HEADER_KEYS = {_header_key(header): header for header in CANONICAL_HEADERS}
+_HEADER_ALIASES = {
+    "company": "name",
+    "companyname": "name",
+    "organisation": "name",
+    "organisationname": "name",
+    "organization": "name",
+    "organizationname": "name",
+    "companywebsite": "website",
+    "companyurl": "website",
+    "domain": "website",
+    "websiteurl": "website",
+    "companylinkedin": "linkedin",
+    "companylinkedinurl": "linkedin",
+    "linkedincompanypage": "linkedin",
+    "linkedincompanyurl": "linkedin",
+    "linkedinpage": "linkedin",
+    "linkedinurl": "linkedin",
+    "apollolists": "apolloLists",
+}
+
+
+def _normalize_header(value: str) -> str:
+    stripped = value.strip()
+    key = _header_key(stripped)
+    return _HEADER_ALIASES.get(key, _CANONICAL_HEADER_KEYS.get(key, stripped))
+
+
+def _csv_reader(text: str) -> csv.DictReader:
+    """Build a strict reader for common CSV delimiters without changing cell data."""
+    sample = text[:8192]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    return csv.DictReader(io.StringIO(text, newline=""), dialect=dialect, strict=True)
+
+
 @dataclass
 class ParsedRow:
     row_number: int
@@ -97,18 +140,18 @@ class ParsedCsv:
 
 
 def _bad_file(code: str, detail: str, *, status: int = 400) -> AppProblem:
-    return AppProblem(status, code, "Invalid CSV", detail)
+    return AppProblem(status, code, "File CSV không hợp lệ", detail)
 
 
 def _parse_integer(field: str, value: str) -> int:
     try:
         parsed = int(value)
     except ValueError as exc:
-        raise ValueError(f"{field} must be an integer") from exc
+        raise ValueError(f"Trường {field} phải là số nguyên.") from exc
     if field in {"employeeCount", "retailLocations"} and parsed < 0:
-        raise ValueError(f"{field} must not be negative")
+        raise ValueError(f"Trường {field} không được là số âm.")
     if field == "fitScore" and not 0 <= parsed <= 100:
-        raise ValueError("fitScore must be between 0 and 100")
+        raise ValueError("Trường fitScore phải nằm trong khoảng từ 0 đến 100.")
     return parsed
 
 
@@ -116,9 +159,9 @@ def _parse_decimal(field: str, value: str) -> float:
     try:
         parsed = Decimal(value)
     except InvalidOperation as exc:
-        raise ValueError(f"{field} must be numeric") from exc
+        raise ValueError(f"Trường {field} phải là một giá trị số.") from exc
     if parsed < 0:
-        raise ValueError(f"{field} must not be negative")
+        raise ValueError(f"Trường {field} không được là số âm.")
     return float(parsed)
 
 
@@ -139,23 +182,25 @@ def _parse_typed(field: str, value: str) -> Any:
         try:
             return date.fromisoformat(value).isoformat()
         except ValueError as exc:
-            raise ValueError(f"{field} must be an ISO date") from exc
+            raise ValueError(
+                f"Trường {field} phải là ngày theo định dạng ISO (YYYY-MM-DD)."
+            ) from exc
     if field in DATETIME_FIELDS:
         try:
             return datetime.fromisoformat(value.replace("Z", "+00:00")).isoformat()
         except ValueError as exc:
-            raise ValueError(f"{field} must be an ISO date-time") from exc
+            raise ValueError(f"Trường {field} phải là ngày giờ theo định dạng ISO.") from exc
     if field in BOOLEAN_FIELDS:
         normalized = value.casefold()
         if normalized in {"true", "1", "yes"}:
             return True
         if normalized in {"false", "0", "no"}:
             return False
-        raise ValueError(f"{field} must be a boolean")
+        raise ValueError(f"Trường {field} phải là giá trị boolean (true/false).")
     if field == "budgetSignal":
         normalized = value.upper()
         if normalized not in {member.value for member in BudgetSignal}:
-            raise ValueError("budgetSignal must be HIGH, MEDIUM, LOW, or UNKNOWN")
+            raise ValueError("Trường budgetSignal phải là HIGH, MEDIUM, LOW hoặc UNKNOWN.")
         return normalized
     return value
 
@@ -163,35 +208,39 @@ def _parse_typed(field: str, value: str) -> Any:
 def parse_csv(content: bytes) -> ParsedCsv:
     settings = get_settings()
     if len(content) > settings.csv_max_bytes:
-        raise _bad_file("CSV_TOO_LARGE", "The CSV exceeds the configured file-size limit.")
+        raise _bad_file("CSV_TOO_LARGE", "File CSV vượt quá giới hạn dung lượng cho phép.")
     if b"\x00" in content:
-        raise _bad_file("CSV_UNREADABLE", "The CSV contains unsupported null bytes.")
+        raise _bad_file("CSV_UNREADABLE", "File CSV chứa byte null không được hỗ trợ.")
     try:
         text = content.decode("utf-8-sig", errors="strict")
     except UnicodeDecodeError as exc:
-        raise _bad_file("CSV_ENCODING_INVALID", "The CSV must be valid UTF-8.") from exc
+        raise _bad_file(
+            "CSV_ENCODING_INVALID", "File CSV phải sử dụng mã hóa UTF-8 hợp lệ."
+        ) from exc
 
     try:
-        reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
+        reader = _csv_reader(text)
         if not reader.fieldnames:
-            raise _bad_file("CSV_HEADERS_MISSING", "The CSV must contain a header row.", status=422)
+            raise _bad_file("CSV_HEADERS_MISSING", "File CSV phải có dòng tiêu đề.", status=422)
         original_headers = [header.strip() for header in reader.fieldnames]
-        normalized_headers = [HEADER_ALIASES.get(header, header) for header in original_headers]
+        normalized_headers = [_normalize_header(header) for header in original_headers]
         if len(normalized_headers) > settings.csv_max_columns:
-            raise _bad_file("CSV_TOO_MANY_COLUMNS", "The CSV exceeds the column limit.", status=422)
+            raise _bad_file(
+                "CSV_TOO_MANY_COLUMNS", "File CSV vượt quá giới hạn số cột.", status=422
+            )
         if any(not header for header in normalized_headers):
-            raise _bad_file("CSV_HEADER_INVALID", "CSV headers must not be blank.", status=422)
+            raise _bad_file("CSV_HEADER_INVALID", "Tên cột CSV không được để trống.", status=422)
         if len(set(normalized_headers)) != len(normalized_headers):
             raise _bad_file(
                 "CSV_HEADER_DUPLICATE",
-                "CSV headers collide after normalization.",
+                "Các tên cột CSV bị trùng sau khi chuẩn hóa.",
                 status=422,
             )
         missing = sorted(REQUIRED_HEADERS - set(normalized_headers))
         if missing:
             raise _bad_file(
                 "CSV_REQUIRED_HEADERS_MISSING",
-                f"Missing required headers: {', '.join(missing)}.",
+                f"Thiếu các cột bắt buộc: {', '.join(missing)}.",
                 status=422,
             )
 
@@ -199,7 +248,9 @@ def parse_csv(content: bytes) -> ParsedCsv:
         rows: list[ParsedRow] = []
         for row_number, source_row in enumerate(reader, start=2):
             if len(rows) >= settings.csv_max_rows:
-                raise _bad_file("CSV_TOO_MANY_ROWS", "The CSV exceeds the row limit.", status=422)
+                raise _bad_file(
+                    "CSV_TOO_MANY_ROWS", "File CSV vượt quá giới hạn số dòng.", status=422
+                )
             if None in source_row:
                 rows.append(
                     ParsedRow(
@@ -209,7 +260,7 @@ def parse_csv(content: bytes) -> ParsedCsv:
                         canonical_values={},
                         additional_fields={},
                         reason_code="ROW_COLUMN_COUNT",
-                        reason_detail="The row has more values than headers.",
+                        reason_detail="Dòng có nhiều giá trị hơn số cột trong tiêu đề.",
                     )
                 )
                 continue
@@ -229,7 +280,7 @@ def parse_csv(content: bytes) -> ParsedCsv:
 
                 name = str(canonical_values.get("name") or "").strip()
                 if not name:
-                    raise ValueError("name must not be blank")
+                    raise ValueError("Tên công ty không được để trống.")
                 website = canonical_values.get("website")
                 linkedin = canonical_values.get("linkedin")
                 normalized_name = normalize_company_name(name)
@@ -264,4 +315,6 @@ def parse_csv(content: bytes) -> ParsedCsv:
             )
         return ParsedCsv(header_map=header_map, rows=rows)
     except csv.Error as exc:
-        raise _bad_file("CSV_UNREADABLE", "The uploaded file is not parseable CSV.") from exc
+        raise _bad_file(
+            "CSV_UNREADABLE", "File tải lên không thể được phân tích dưới dạng CSV."
+        ) from exc

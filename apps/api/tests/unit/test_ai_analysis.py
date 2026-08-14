@@ -10,14 +10,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.genai.errors import ClientError
 
 from app.adapters.fakes import (
     FakeAiEmptyOpportunitiesAdapter,
     FakeAiMalformedAdapter,
 )
-from app.adapters.gemini import GeminiAnalysisAdapter
-from app.adapters.protocols import AnalysisRequest
-from app.enrichment.analysis import run_ai_analysis
+from app.adapters.gemini import GeminiAnalysisAdapter, _provider_error
+from app.adapters.protocols import AiProviderRequestError, AnalysisRequest
+from app.enrichment.analysis import AiOutputContractError, _automatic_retry_delay, run_ai_analysis
 from app.enrichment.queue import ClaimedJob
 from app.models.enums import AnalysisTrigger, JobType, SourceType
 
@@ -105,6 +106,8 @@ async def test_run_ai_analysis_success() -> None:
         mock_settings.ai_provider = "mock"
         mock_settings.ai_max_retries = 3
         mock_settings.ai_timeout_seconds = 120
+        mock_settings.ai_retry_base_delay_seconds = 0
+        mock_settings.ai_retry_max_delay_seconds = 0
         mock_settings_fn.return_value = mock_settings
 
         # Mock the async session contexts.
@@ -234,6 +237,8 @@ async def test_run_ai_analysis_malformed_retries_and_fails() -> None:
         mock_settings.ai_provider = "mock"
         mock_settings.ai_max_retries = 3
         mock_settings.ai_timeout_seconds = 120
+        mock_settings.ai_retry_base_delay_seconds = 0
+        mock_settings.ai_retry_max_delay_seconds = 0
         mock_settings_fn.return_value = mock_settings
 
         mock_session = AsyncMock()
@@ -248,6 +253,45 @@ async def test_run_ai_analysis_malformed_retries_and_fails() -> None:
         mock_promote.assert_not_called()
         mock_finish_done.assert_not_called()
         mock_finish_failed.assert_called_once()
+
+
+def test_gemini_rate_limit_exposes_sanitized_retry_metadata() -> None:
+    translated = _provider_error(
+        ClientError(
+            429,
+            {
+                "error": {
+                    "status": "RESOURCE_EXHAUSTED",
+                    "details": [{"retryDelay": "7.5s"}],
+                }
+            },
+        )
+    )
+
+    assert isinstance(translated, AiProviderRequestError)
+    assert translated.status_code == 429
+    assert translated.retryable is True
+    assert translated.retry_after_seconds == 7.5
+    assert str(translated) == "Gemini request failed."
+
+
+def test_ai_retry_delay_prefers_provider_hint_and_uses_bounded_backoff() -> None:
+    settings = SimpleNamespace(
+        ai_retry_base_delay_seconds=5,
+        ai_retry_max_delay_seconds=20,
+    )
+    rate_limit = AiProviderRequestError(
+        "provider failed",
+        status_code=429,
+        retryable=True,
+        retry_after_seconds=12,
+    )
+
+    assert _automatic_retry_delay(settings, 0, rate_limit) == 12
+    assert _automatic_retry_delay(settings, 0, RuntimeError()) == 5
+    assert _automatic_retry_delay(settings, 0, AiOutputContractError("invalid output")) == 0
+    assert _automatic_retry_delay(settings, 1, RuntimeError()) == 10
+    assert _automatic_retry_delay(settings, 3, RuntimeError()) == 20
 
 
 def test_gemini_adapter_uses_configured_model(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -311,6 +355,9 @@ async def test_gemini_adapter_requests_structured_json(
                 "normalized_data": {"name": "Acme"},
             }
         ],
+        validation_feedback=[
+            {"path": "fieldEvidence.0.fieldPath", "message": "Field required"}
+        ],
     )
 
     output = await adapter.analyze(request)
@@ -321,7 +368,10 @@ async def test_gemini_adapter_requests_structured_json(
     assert "Schema hint" not in call.kwargs["contents"]
     assert "sole business instruction" in call.kwargs["contents"]
     assert "background.summary concise (maximum 500 characters)" in call.kwargs["contents"]
+    assert "Write every human-readable generated value in Vietnamese" in call.kwargs["contents"]
     assert "<source_evidence>" in call.kwargs["contents"]
+    assert "<previous_validation_errors>" in call.kwargs["contents"]
+    assert "fieldEvidence.0.fieldPath" in call.kwargs["contents"]
     config = call.kwargs["config"]
     assert request.prompt_snapshot in config.system_instruction
     assert "<mandatory_grounding_policy>" in config.system_instruction

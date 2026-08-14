@@ -49,7 +49,8 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
           <form className="form-stack" onSubmit={submit}>
             <label>
               Email
-              <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="ban@hilab.asia" autoComplete="email" required />
+              <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="ban@hilab.asia" autoComplete="email" pattern="[^@\s]+@hilab\.asia" title="Chỉ sử dụng email @hilab.asia" required />
+              <span className="field-help">Chỉ sử dụng email nội bộ @hilab.asia</span>
             </label>
             <label>
               Mật khẩu

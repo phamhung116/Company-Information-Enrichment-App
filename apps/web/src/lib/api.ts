@@ -94,7 +94,10 @@ export const api = {
     return request<ImportPreview>('/imports/preview', { method: 'POST', body })
   },
   getImport: (id: string) => request<ImportPreview>(`/imports/${id}`),
-  confirmImport: (id: string) => request<ImportPreview>(`/imports/${id}/confirm`, { method: 'POST' }),
+  confirmImport: (id: string, selectedRowNumbers: number[]) => request<ImportPreview>(`/imports/${id}/confirm`, {
+    method: 'POST',
+    body: JSON.stringify({ selectedRowNumbers }),
+  }),
   cancelImport: (id: string) => request<void>(`/imports/${id}/cancel`, { method: 'POST' }),
   opportunityPrompt: () => request<PromptConfiguration>('/settings/opportunity-prompt'),
   updateOpportunityPrompt: (content: string) => request<PromptConfiguration>('/settings/opportunity-prompt', {

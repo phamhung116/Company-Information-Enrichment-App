@@ -16,6 +16,8 @@ def test_protected_endpoints_document_cookie_auth_and_errors() -> None:
 def test_public_auth_and_readiness_contracts() -> None:
     spec = app.openapi()
     assert "security" not in spec["paths"]["/api/v1/auth/register"]["post"]
+    auth_schema = spec["components"]["schemas"]["AuthCredentials"]
+    assert auth_schema["properties"]["email"]["pattern"] == r"^[^@]+@hilab\.asia$"
     assert {"201", "409", "422", "500", "503"}.issubset(
         spec["paths"]["/api/v1/auth/register"]["post"]["responses"]
     )
@@ -55,3 +57,15 @@ def test_contact_contract_exposes_ai_approach_audit_link() -> None:
     spec = app.openapi()
     contact = spec["components"]["schemas"]["ContactResponse"]
     assert {"approachHint", "approachAnalysisAttemptId"}.issubset(contact["properties"])
+
+
+def test_csv_confirm_requires_selected_valid_row_numbers() -> None:
+    spec = app.openapi()
+    operation = spec["paths"]["/api/v1/imports/{import_id}/confirm"]["post"]
+    assert operation["requestBody"]["required"] is True
+    schema_ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    schema = spec["components"]["schemas"][schema_ref.rsplit("/", 1)[-1]]
+    selected = schema["properties"]["selectedRowNumbers"]
+    assert selected["minItems"] == 1
+    assert selected["uniqueItems"] is True
+    assert "422" in operation["responses"]

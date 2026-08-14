@@ -30,7 +30,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.fakes import FakeAiAnalysisAdapter
-from app.adapters.protocols import AnalysisRequest
+from app.adapters.protocols import AiProviderRequestError, AnalysisRequest
 from app.companies.projections import canonical_fields
 from app.enrichment.evidence import build_source_snapshots
 from app.enrichment.queue import (
@@ -75,6 +75,17 @@ class ManualAiRetryError(RuntimeError):
 
 class AiOutputContractError(ValueError):
     """Raised when structured output cites evidence outside the request."""
+
+
+def _automatic_retry_delay(settings, retry_count: int, exc: Exception) -> float:
+    """Return bounded provider-directed or exponential delay before the next attempt."""
+    if isinstance(exc, (ValidationError, AiOutputContractError)):
+        return 0
+    maximum = float(settings.ai_retry_max_delay_seconds)
+    if isinstance(exc, AiProviderRequestError) and exc.retry_after_seconds is not None:
+        return min(maximum, max(0.0, exc.retry_after_seconds))
+    base = float(settings.ai_retry_base_delay_seconds)
+    return min(maximum, base * (2**retry_count))
 
 
 @dataclass(frozen=True)
@@ -293,6 +304,7 @@ async def run_ai_analysis(
     # Automatic retry loop.
     last_failure_code = "AI_UNKNOWN_ERROR"
     last_failure_detail = "AI analysis could not be completed."
+    validation_feedback: list[dict[str, str]] = []
 
     for retry_count in range(settings.ai_max_retries + 1):
         attempt_number = first_attempt_number + retry_count
@@ -345,6 +357,7 @@ async def run_ai_analysis(
             prompt_snapshot=claimed.prompt_snapshot,
             prompt_version=claimed.prompt_version,
             source_snapshots=source_snapshots,
+            validation_feedback=validation_feedback,
         )
 
         try:
@@ -398,6 +411,8 @@ async def run_ai_analysis(
 
         except Exception as exc:
             validation_errors = _contract_validation_errors(exc)
+            if validation_errors:
+                validation_feedback = validation_errors
             if isinstance(exc, (ValidationError, AiOutputContractError)):
                 failure_code = "AI_VALIDATION_FAILED"
                 failure_detail = "AI output did not match the structured-output contract."
@@ -407,6 +422,9 @@ async def run_ai_analysis(
             elif isinstance(exc, AiConfigurationError):
                 failure_code = "AI_CONFIGURATION_ERROR"
                 failure_detail = "AI provider is not configured correctly."
+            elif isinstance(exc, AiProviderRequestError) and exc.status_code == 429:
+                failure_code = "AI_RATE_LIMITED"
+                failure_detail = "AI provider is temporarily rate limited."
             else:
                 failure_code = "AI_PROVIDER_ERROR"
                 failure_detail = "AI provider request failed."
@@ -418,6 +436,12 @@ async def run_ai_analysis(
                     "attempt_id": str(attempt_id),
                     "failure_code": failure_code,
                     "exception_type": type(exc).__name__,
+                    "provider_status": (
+                        exc.status_code if isinstance(exc, AiProviderRequestError) else None
+                    ),
+                    "validation_paths": [
+                        item["path"] for item in (validation_errors or [])
+                    ],
                 },
             )
 
@@ -439,8 +463,22 @@ async def run_ai_analysis(
                         )
                     )
 
-            if isinstance(exc, AiConfigurationError):
+            if isinstance(exc, AiConfigurationError) or (
+                isinstance(exc, AiProviderRequestError) and not exc.retryable
+            ):
                 break
+            if retry_count < settings.ai_max_retries:
+                delay = _automatic_retry_delay(settings, retry_count, exc)
+                logger.info(
+                    "ai_retry_scheduled",
+                    extra={
+                        "job_id": str(claimed.job_id),
+                        "attempt_id": str(attempt_id),
+                        "delay_seconds": delay,
+                    },
+                )
+                if delay > 0:
+                    await asyncio.sleep(delay)
 
     # Automatic retries exhausted. Invalid output is never promoted or replaced by
     # fabricated fallback data; successful source snapshots remain intact.

@@ -156,9 +156,9 @@ describe('CompanyListPage', () => {
     }))
     expect(options).toEqual([
       { label: 'Tất cả trạng thái', value: '' },
-      { label: 'Pending', value: 'PENDING' },
-      { label: 'Done', value: 'DONE' },
-      { label: 'Failed', value: 'FAILED' },
+      { label: 'Chưa enrich', value: 'PENDING' },
+      { label: 'Đã enrich', value: 'DONE' },
+      { label: 'Thất bại', value: 'FAILED' },
     ])
   })
 

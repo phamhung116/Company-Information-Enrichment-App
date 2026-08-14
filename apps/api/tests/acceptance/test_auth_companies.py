@@ -15,10 +15,10 @@ async def test_registration_session_logout_and_protection(client: AsyncClient) -
 
     registered = await client.post(
         "/api/v1/auth/register",
-        json={"email": "User@Example.com", "password": "password123"},
+        json={"email": "User@HiLab.asia", "password": "password123"},
     )
     assert registered.status_code == 201
-    assert registered.json()["email"] == "user@example.com"
+    assert registered.json()["email"] == "user@hilab.asia"
     assert client.cookies.get("company_enrichment_session")
 
     me = await client.get("/api/v1/auth/me")
@@ -27,6 +27,16 @@ async def test_registration_session_logout_and_protection(client: AsyncClient) -
     logout = await client.post("/api/v1/auth/logout")
     assert logout.status_code == 204
     assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_registration_and_login_reject_non_hilab_email(client: AsyncClient) -> None:
+    for path in ("register", "login"):
+        response = await client.post(
+            f"/api/v1/auth/{path}",
+            json={"email": "user@example.com", "password": "password123"},
+        )
+        assert response.status_code == 422
+        assert response.headers["content-type"].startswith("application/problem+json")
 
 
 async def test_create_list_detail_and_duplicate_conflict(

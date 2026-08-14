@@ -1133,10 +1133,17 @@ class HttpWebsiteAdapter:
                 failure_detail=f"HTTP {status} server error.",
                 observed_at=now,
             )
+        if status == 404:
+            return failed_result(
+                _SOURCE_TYPE,
+                failure_code=FailureCode.SOURCE_INVALID_INPUT,
+                failure_detail="Trang website không tồn tại hoặc đã bị gỡ (HTTP 404).",
+                observed_at=now,
+            )
         # 4xx (other than 429)
         return failed_result(
             _SOURCE_TYPE,
             failure_code=FailureCode.SOURCE_INVALID_INPUT,
-            failure_detail=f"HTTP {status} client error.",
+            failure_detail=f"Website từ chối yêu cầu (HTTP {status}).",
             observed_at=now,
         )
